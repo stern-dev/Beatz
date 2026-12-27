@@ -10,6 +10,7 @@ import com.example.data.import.AudioImporter
 import com.example.data.import.DemoTrackSeeder
 import com.example.data.local.EqPreset
 import com.example.data.local.FolderGroup
+import com.example.data.local.PlayHistoryEntity
 import com.example.data.local.PlaylistWithTracks
 import com.example.data.local.QueueWithTracks
 import com.example.data.local.RepeatModeOption
@@ -142,6 +143,13 @@ class BeatzViewModel(
 
     private val _requestNotificationPermission = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
     val requestNotificationPermission: SharedFlow<Unit> = _requestNotificationPermission.asSharedFlow()
+
+    val playHistory: StateFlow<List<PlayHistoryEntity>> = repository.playHistory
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList()
+        )
 
     private var sleepJob: Job? = null
     private var initialQueueLoaded = false

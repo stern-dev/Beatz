@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import com.example.data.local.BeatzDao
 import com.example.data.local.LyricEntity
+import com.example.data.local.PlayHistoryEntity
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.PlaylistWithTracks
 import com.example.data.local.QueueEntity
@@ -28,6 +29,8 @@ class BeatzRepository(private val dao: BeatzDao) {
     val bookmarksByTrackId: Flow<Map<Long, List<TrackBookmarkEntity>>> = dao.observeAllBookmarks().map { list ->
         list.groupBy { it.trackId }
     }
+
+    val playHistory: Flow<List<PlayHistoryEntity>> = dao.observeAllPlayHistory()
 
     val queuesWithTracks: Flow<List<QueueWithTracks>> = combine(
         dao.observeAllQueues(),
@@ -250,7 +253,18 @@ class BeatzRepository(private val dao: BeatzDao) {
     }
 
     suspend fun recordTrackPlay(trackId: Long) {
-        dao.recordTrackPlay(trackId = trackId, timestamp = System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        val track = dao.getTrackById(trackId)
+        dao.recordTrackPlay(trackId = trackId, timestamp = now)
+        if (track != null) {
+            dao.insertPlayHistory(
+                PlayHistoryEntity(
+                    trackId = trackId,
+                    playedAt = now,
+                    durationMs = track.durationMs.coerceAtLeast(0L)
+                )
+            )
+        }
     }
 
     suspend fun updateQueueAudioSettings(

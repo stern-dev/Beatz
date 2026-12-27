@@ -21,9 +21,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
@@ -56,6 +58,8 @@ import com.example.data.local.PlaylistWithTracks
 import com.example.data.local.SmartPlaylistType
 import com.example.data.local.TrackEntity
 import com.example.ui.components.TrackRow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.font.FontWeight
 import com.example.ui.theme.glassBorderOnly
 import com.example.ui.theme.glassDialogColor
 import com.example.ui.theme.glassDividerColor
@@ -82,7 +86,9 @@ fun PlaylistsScreen(
     onQueueTracks: (List<TrackEntity>, String) -> Unit,
     onRemoveFromPlaylist: (Long, Int) -> Unit,
     onToggleFavorite: (TrackEntity) -> Unit,
-    onEditInfo: (TrackEntity) -> Unit
+    onEditInfo: (TrackEntity) -> Unit,
+    wrapSubtitle: String = "View your monthly & yearly listening stats",
+    onOpenWrap: () -> Unit = {}
 ) {
     val activePlaylist = selectedPlaylistId?.let { id -> playlists.firstOrNull { it.playlist.id == id } }
 
@@ -309,13 +315,79 @@ fun PlaylistsScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // Featured Monthly & Yearly Wrap entry card
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f),
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    )
+                                )
+                            )
+                            .glassPanel(
+                                shape = RoundedCornerShape(16.dp),
+                                strong = true,
+                                fallbackColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.1f),
+                                fallbackBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                            )
+                            .clickable(onClick = onOpenWrap)
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .testTag("playlists_open_wrap_card")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Monthly & Yearly Wrap",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = wrapSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = "Open Wrap",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+
                 // Pinned Smart Playlists
                 item {
                     Text(
                         text = "SMART LISTS",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 4.dp)
+                        modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)
                     )
                 }
                 item {

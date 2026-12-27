@@ -124,6 +124,7 @@ fun SettingsScreen(
     onImportFolder: () -> Unit,
     onImportFiles: () -> Unit,
     onLoadDemoTracks: () -> Unit,
+    onOpenWrap: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     Dialog(
@@ -790,7 +791,21 @@ fun SettingsScreen(
                                         )
                                     }
 
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    HorizontalDivider(color = glassDividerColor())
+
+                                    SettingsActionRow(
+                                        icon = Icons.Default.AutoAwesome,
+                                        title = "Monthly & Yearly Wrap",
+                                        subtitle = "Explore your listening recap, streaks & top tracks",
+                                        highlight = true,
+                                        onClick = {
+                                            onDismiss()
+                                            onOpenWrap()
+                                        },
+                                        modifier = Modifier.testTag("settings_open_wrap_row")
+                                    )
+
+                                    HorizontalDivider(color = glassDividerColor())
 
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),

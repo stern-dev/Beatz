@@ -15,9 +15,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PlaylistEntity::class,
         PlaylistTrackEntity::class,
         LyricEntity::class,
-        TrackBookmarkEntity::class
+        TrackBookmarkEntity::class,
+        PlayHistoryEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class BeatzDatabase : RoomDatabase() {
@@ -58,6 +59,32 @@ abstract class BeatzDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `play_history` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `trackId` INTEGER NOT NULL,
+                        `playedAt` INTEGER NOT NULL,
+                        `durationMs` INTEGER NOT NULL,
+                        FOREIGN KEY(`trackId`) REFERENCES `tracks`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_play_history_trackId` ON `play_history` (`trackId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_play_history_playedAt` ON `play_history` (`playedAt`)")
+                db.execSQL(
+                    """
+                    INSERT INTO `play_history` (`trackId`, `playedAt`, `durationMs`)
+                    SELECT `id`, `lastPlayedAt`, `durationMs`
+                    FROM `tracks`
+                    WHERE `lastPlayedAt` > 0
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): BeatzDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -65,7 +92,7 @@ abstract class BeatzDatabase : RoomDatabase() {
                     BeatzDatabase::class.java,
                     "beatz_offline.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { instance = it }

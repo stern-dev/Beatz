@@ -198,4 +198,11 @@ interface BeatzDao {
 
     @Query("DELETE FROM track_bookmarks WHERE id = :bookmarkId")
     suspend fun deleteBookmarkById(bookmarkId: Long)
+
+    // --- Play History (Monthly / Yearly Wrap) ---
+    @Query("SELECT * FROM play_history ORDER BY playedAt DESC")
+    fun observeAllPlayHistory(): Flow<List<PlayHistoryEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPlayHistory(entry: PlayHistoryEntity)
 }

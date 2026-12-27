@@ -107,9 +107,12 @@ import com.example.ui.components.TextPromptDialog
 import com.example.ui.screens.AllSongsScreen
 import com.example.ui.screens.BeatzStatsSummary
 import com.example.ui.screens.FoldersScreen
+import com.example.data.analytics.WrapAnalytics
+import com.example.data.analytics.WrapPeriodType
 import com.example.ui.screens.PlaylistsScreen
 import com.example.ui.screens.QueuesScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.WrapScreen
 import com.example.ui.theme.AppTheme
 import com.example.ui.theme.GlassAmbientBackdrop
 import com.example.ui.theme.LocalGlassStyle
@@ -122,6 +125,7 @@ import com.example.ui.theme.glassDividerColor
 @Composable
 fun BeatzApp(viewModel: BeatzViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val playHistory by viewModel.playHistory.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -132,6 +136,7 @@ fun BeatzApp(viewModel: BeatzViewModel) {
     var showBookmarksDialog by remember { mutableStateOf(false) }
     var showImportMenu by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showWrap by remember { mutableStateOf(false) }
     var editingTrack by remember { mutableStateOf<TrackEntity?>(null) }
     var queuePickerTrack by remember { mutableStateOf<TrackEntity?>(null) }
     var playlistPickerTrack by remember { mutableStateOf<TrackEntity?>(null) }
@@ -382,30 +387,49 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                                 onLoadDemoTracks = viewModel::loadDemoTracks
                             )
 
-                            BeatzTab.PLAYLISTS -> PlaylistsScreen(
-                                playlists = state.playlists,
-                                selectedPlaylistId = state.selectedPlaylistId,
-                                selectedSmartPlaylist = state.selectedSmartPlaylist,
-                                favoriteTracks = state.favoriteTracks,
-                                recentlyPlayedTracks = state.recentlyPlayedTracks,
-                                mostPlayedTracks = state.mostPlayedTracks,
-                                currentTrackId = state.currentTrack?.id,
-                                isPlaying = state.playback.isPlaying,
-                                lyricsTrackIds = lyricsTrackIds,
-                                onOpenPlaylist = viewModel::openPlaylist,
-                                onOpenSmartPlaylist = viewModel::openSmartPlaylist,
-                                onCreatePlaylistClick = { showCreatePlaylistDialog = true },
-                                onRenamePlaylistClick = { renamingPlaylist = it },
-                                onDeletePlaylist = viewModel::deletePlaylist,
-                                onPlayTracksNow = viewModel::playTracksNow,
-                                onQueuePlaylist = { p ->
-                                    viewModel.addTracksToActiveQueue(p.tracks, p.playlist.name)
-                                },
-                                onQueueTracks = viewModel::addTracksToActiveQueue,
-                                onRemoveFromPlaylist = viewModel::removeTrackFromPlaylist,
-                                onToggleFavorite = viewModel::toggleFavorite,
-                                onEditInfo = { editingTrack = it }
-                            )
+                            BeatzTab.PLAYLISTS -> {
+                                val currentPeriod = remember { WrapAnalytics.currentPeriod() }
+                                val wrapSummaryPreview = remember(state.allTracks, playHistory, currentPeriod) {
+                                    WrapAnalytics.computeWrapSummary(
+                                        tracks = state.allTracks,
+                                        allHistory = playHistory,
+                                        periodType = WrapPeriodType.MONTHLY,
+                                        year = currentPeriod.year,
+                                        month = currentPeriod.month
+                                    )
+                                }
+                                val wrapSubtitle = if (wrapSummaryPreview.totalPlays > 0) {
+                                    "${wrapSummaryPreview.periodTitle}: ${wrapSummaryPreview.totalMinutes} min • ${wrapSummaryPreview.totalPlays} plays"
+                                } else {
+                                    "Recaps, streaks & shareable cards"
+                                }
+                                PlaylistsScreen(
+                                    playlists = state.playlists,
+                                    selectedPlaylistId = state.selectedPlaylistId,
+                                    selectedSmartPlaylist = state.selectedSmartPlaylist,
+                                    favoriteTracks = state.favoriteTracks,
+                                    recentlyPlayedTracks = state.recentlyPlayedTracks,
+                                    mostPlayedTracks = state.mostPlayedTracks,
+                                    currentTrackId = state.currentTrack?.id,
+                                    isPlaying = state.playback.isPlaying,
+                                    lyricsTrackIds = lyricsTrackIds,
+                                    onOpenPlaylist = viewModel::openPlaylist,
+                                    onOpenSmartPlaylist = viewModel::openSmartPlaylist,
+                                    onCreatePlaylistClick = { showCreatePlaylistDialog = true },
+                                    onRenamePlaylistClick = { renamingPlaylist = it },
+                                    onDeletePlaylist = viewModel::deletePlaylist,
+                                    onPlayTracksNow = viewModel::playTracksNow,
+                                    onQueuePlaylist = { p ->
+                                        viewModel.addTracksToActiveQueue(p.tracks, p.playlist.name)
+                                    },
+                                    onQueueTracks = viewModel::addTracksToActiveQueue,
+                                    onRemoveFromPlaylist = viewModel::removeTrackFromPlaylist,
+                                    onToggleFavorite = viewModel::toggleFavorite,
+                                    onEditInfo = { editingTrack = it },
+                                    wrapSubtitle = wrapSubtitle,
+                                    onOpenWrap = { showWrap = true }
+                                )
+                            }
                         }
                     }
                 }
@@ -761,7 +785,18 @@ fun BeatzApp(viewModel: BeatzViewModel) {
             onImportFolder = launchFolderPicker,
             onImportFiles = launchFilePicker,
             onLoadDemoTracks = viewModel::loadDemoTracks,
+            onOpenWrap = { showWrap = true },
             onDismiss = { showSettings = false }
+        )
+    }
+
+    if (showWrap) {
+        WrapScreen(
+            tracks = state.allTracks,
+            playHistory = playHistory,
+            onPlayTracksNow = viewModel::playTracksNow,
+            onBrowseSongs = { viewModel.selectTab(BeatzTab.SONGS) },
+            onDismiss = { showWrap = false }
         )
     }
 

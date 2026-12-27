@@ -161,6 +161,25 @@ data class TrackBookmarkEntity(
     val createdAt: Long = System.currentTimeMillis()
 )
 
+@Entity(
+    tableName = "play_history",
+    foreignKeys = [
+        ForeignKey(
+            entity = TrackEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["trackId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("trackId"), Index("playedAt")]
+)
+data class PlayHistoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val trackId: Long,
+    val playedAt: Long,
+    val durationMs: Long
+)
+
 // Domain helper models
 data class FolderGroup(
     val folderPath: String,
