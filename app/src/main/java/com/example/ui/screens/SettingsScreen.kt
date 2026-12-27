@@ -1,0 +1,824 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Contrast
+import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Lyrics
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.ui.theme.AppTheme
+import com.example.ui.theme.GlassAmbientBackdrop
+import com.example.ui.theme.glassBarColor
+import com.example.ui.theme.glassDividerColor
+import com.example.ui.theme.glassPanel
+import kotlin.math.abs
+
+private val SETTINGS_CROSSFADE_OPTIONS = listOf(0, 2, 4, 6, 8)
+private val SETTINGS_SPEED_OPTIONS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+private val SETTINGS_PITCH_OPTIONS = listOf(0.75f, 0.9f, 1.0f, 1.1f, 1.25f, 1.5f)
+
+data class BeatzStatsSummary(
+    val totalTracks: Int,
+    val favoritesCount: Int,
+    val totalPlays: Int,
+    val queuesCount: Int,
+    val maxQueues: Int,
+    val syncedLyricsCount: Int,
+    val bookmarksCount: Int,
+    val savedFoldersCount: Int
+)
+
+@Composable
+fun SettingsScreen(
+    selectedTheme: AppTheme,
+    amoledBlackEnabled: Boolean,
+    glassmorphismEnabled: Boolean,
+    crossfadeSeconds: Int,
+    skipSilenceEnabled: Boolean,
+    playbackSpeed: Float,
+    playbackPitch: Float,
+    eqEnabled: Boolean,
+    stats: BeatzStatsSummary,
+    onSelectTheme: (AppTheme) -> Unit,
+    onToggleAmoledBlack: () -> Unit,
+    onToggleGlassmorphism: () -> Unit,
+    onSelectCrossfade: (Int) -> Unit,
+    onToggleSkipSilence: () -> Unit,
+    onSelectSpeed: (Float) -> Unit,
+    onSelectPitch: (Float) -> Unit,
+    onOpenEqualizer: () -> Unit,
+    onRescanFolders: () -> Unit,
+    onImportFolder: () -> Unit,
+    onImportFiles: () -> Unit,
+    onLoadDemoTracks: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            GlassAmbientBackdrop()
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
+                // Header
+                Surface(color = glassBarColor(MaterialTheme.colorScheme.surface)) {
+                    Column {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier.testTag("settings_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Close settings",
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Settings",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        HorizontalDivider(color = glassDividerColor())
+                    }
+                }
+
+                Box(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = 680.dp)
+                        .align(Alignment.TopCenter),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                ) {
+                    // 1. APPEARANCE & THEMES
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SectionLabel("APPEARANCE", Icons.Default.Palette)
+                            SettingsCard {
+                                Column(
+                                    modifier = Modifier.padding(top = 14.dp, bottom = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Text(
+                                        text = "Color Theme",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 16.dp)
+                                    )
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        items(AppTheme.entries) { theme ->
+                                            ThemeSwatchCard(
+                                                theme = theme,
+                                                selected = theme == selectedTheme,
+                                                onClick = { onSelectTheme(theme) }
+                                            )
+                                        }
+                                    }
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    val amoledApplies = selectedTheme.isDark
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .alpha(if (amoledApplies) 1f else 0.55f)
+                                            .clickable(enabled = amoledApplies, onClick = onToggleAmoledBlack)
+                                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                                            .testTag("settings_amoled_row"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Contrast,
+                                            contentDescription = null,
+                                            tint = if (amoledApplies && amoledBlackEnabled) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Pure AMOLED Black",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = if (amoledApplies) "True #000000 background for dark themes"
+                                                else "Applies to dark themes only",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(
+                                            checked = amoledBlackEnabled && amoledApplies,
+                                            onCheckedChange = { if (amoledApplies) onToggleAmoledBlack() },
+                                            enabled = amoledApplies,
+                                            colors = SwitchDefaults.colors(
+                                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                                checkedTrackColor = MaterialTheme.colorScheme.primary
+                                            ),
+                                            modifier = Modifier.testTag("settings_amoled_switch")
+                                        )
+                                    }
+                                    HorizontalDivider(color = glassDividerColor())
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(onClick = onToggleGlassmorphism)
+                                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                                            .testTag("settings_glass_row"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = if (glassmorphismEnabled) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Glassmorphism",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "Frosted translucent panes & ambient glow",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(
+                                            checked = glassmorphismEnabled,
+                                            onCheckedChange = { onToggleGlassmorphism() },
+                                            colors = SwitchDefaults.colors(
+                                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                                checkedTrackColor = MaterialTheme.colorScheme.primary
+                                            ),
+                                            modifier = Modifier.testTag("settings_glass_switch")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 2. AUDIO ENGINE
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SectionLabel("AUDIO ENGINE", Icons.Default.GraphicEq)
+                            SettingsCard {
+                                Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                                    // Crossfade
+                                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Crossfade",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = if (crossfadeSeconds == 0) "Off" else "${crossfadeSeconds}s",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (crossfadeSeconds > 0) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            items(SETTINGS_CROSSFADE_OPTIONS) { sec ->
+                                                FilterChip(
+                                                    selected = crossfadeSeconds == sec,
+                                                    onClick = { onSelectCrossfade(sec) },
+                                                    label = { Text(if (sec == 0) "Off" else "${sec}s") },
+                                                    colors = FilterChipDefaults.filterChipColors(
+                                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                        selectedLabelColor = MaterialTheme.colorScheme.primary
+                                                    ),
+                                                    modifier = Modifier.testTag("settings_crossfade_$sec")
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                                    // Skip Silence
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(onClick = onToggleSkipSilence)
+                                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                                            .testTag("settings_skip_silence_row"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Skip Silence",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "Trim quiet gaps in podcasts and voice notes",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(
+                                            checked = skipSilenceEnabled,
+                                            onCheckedChange = { onToggleSkipSilence() },
+                                            colors = SwitchDefaults.colors(
+                                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                                checkedTrackColor = MaterialTheme.colorScheme.primary
+                                            ),
+                                            modifier = Modifier.testTag("settings_skip_silence_switch")
+                                        )
+                                    }
+
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                                    // Speed
+                                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = "Playback Speed",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "${playbackSpeed}x",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (abs(playbackSpeed - 1.0f) > 0.02f) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            items(SETTINGS_SPEED_OPTIONS) { speed ->
+                                                FilterChip(
+                                                    selected = abs(playbackSpeed - speed) < 0.02f,
+                                                    onClick = { onSelectSpeed(speed) },
+                                                    label = { Text("${speed}x") },
+                                                    colors = FilterChipDefaults.filterChipColors(
+                                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                        selectedLabelColor = MaterialTheme.colorScheme.primary
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                                    // Pitch
+                                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = "Playback Pitch",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "${playbackPitch}x",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (abs(playbackPitch - 1.0f) > 0.02f) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            items(SETTINGS_PITCH_OPTIONS) { pitch ->
+                                                FilterChip(
+                                                    selected = abs(playbackPitch - pitch) < 0.02f,
+                                                    onClick = { onSelectPitch(pitch) },
+                                                    label = { Text("${pitch}x") },
+                                                    colors = FilterChipDefaults.filterChipColors(
+                                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                        selectedLabelColor = MaterialTheme.colorScheme.primary
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                                    // Equalizer shortcut
+                                    SettingsActionRow(
+                                        icon = Icons.Default.GraphicEq,
+                                        title = "Equalizer & Effects",
+                                        subtitle = if (eqEnabled) "Active • 5-band EQ, Bass Boost, Virtualizer & Loudness"
+                                        else "5-band EQ, Bass Boost, Virtualizer & Loudness",
+                                        highlight = eqEnabled,
+                                        onClick = onOpenEqualizer,
+                                        modifier = Modifier.testTag("settings_open_eq_row")
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 3. LIBRARY MANAGEMENT
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SectionLabel("LIBRARY MANAGEMENT", Icons.Default.CreateNewFolder)
+                            SettingsCard {
+                                Column {
+                                    SettingsActionRow(
+                                        icon = Icons.Default.Refresh,
+                                        title = "Rescan Saved Folders",
+                                        subtitle = if (stats.savedFoldersCount > 0) {
+                                            "${stats.savedFoldersCount} saved folder(s) linked"
+                                        } else {
+                                            "No folders saved yet"
+                                        },
+                                        enabled = stats.savedFoldersCount > 0,
+                                        onClick = {
+                                            onRescanFolders()
+                                            onDismiss()
+                                        },
+                                        modifier = Modifier.testTag("settings_rescan_folders_row")
+                                    )
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    SettingsActionRow(
+                                        icon = Icons.Default.CreateNewFolder,
+                                        title = "Import Folder (+ .lrc)",
+                                        subtitle = "Scan local directory and auto-match synced lyrics",
+                                        onClick = {
+                                            onDismiss()
+                                            onImportFolder()
+                                        },
+                                        modifier = Modifier.testTag("settings_import_folder_row")
+                                    )
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    SettingsActionRow(
+                                        icon = Icons.Default.AudioFile,
+                                        title = "Add Audio Files",
+                                        subtitle = "Pick individual MP3, FLAC, WAV, OGG, or M4A files",
+                                        onClick = {
+                                            onDismiss()
+                                            onImportFiles()
+                                        },
+                                        modifier = Modifier.testTag("settings_import_files_row")
+                                    )
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    SettingsActionRow(
+                                        icon = Icons.Default.MusicNote,
+                                        title = "Load Demo Tracks",
+                                        subtitle = "Add bundled offline audio loops with synced lyrics",
+                                        onClick = {
+                                            onLoadDemoTracks()
+                                            onDismiss()
+                                        },
+                                        modifier = Modifier.testTag("settings_load_demo_row")
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 4. PLAYBACK STATS & APP INFO
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SectionLabel("STATS & ABOUT", Icons.Default.Shield)
+                            SettingsCard {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        StatTile(
+                                            icon = Icons.Default.MusicNote,
+                                            label = "Tracks",
+                                            value = stats.totalTracks.toString(),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        StatTile(
+                                            icon = Icons.Default.Favorite,
+                                            label = "Favorites",
+                                            value = stats.favoritesCount.toString(),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        StatTile(
+                                            icon = Icons.Default.PlayArrow,
+                                            label = "Plays",
+                                            value = stats.totalPlays.toString(),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        StatTile(
+                                            icon = Icons.Default.QueueMusic,
+                                            label = "Queues",
+                                            value = "${stats.queuesCount}/${stats.maxQueues}",
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        StatTile(
+                                            icon = Icons.Default.Lyrics,
+                                            label = "LRC Files",
+                                            value = stats.syncedLyricsCount.toString(),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        StatTile(
+                                            icon = Icons.Default.Bookmark,
+                                            label = "Marks",
+                                            value = stats.bookmarksCount.toString(),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(MaterialTheme.colorScheme.primaryContainer),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.GraphicEq,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Beatz v1.0",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "100% Offline • Local Storage Only • Zero Tracking",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    item { Spacer(modifier = Modifier.height(12.dp)) }
+                }
+            }
+        }
+    }
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String, icon: ImageVector) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.padding(horizontal = 4.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(16.dp)
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+private fun SettingsCard(content: @Composable () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassPanel(
+                shape = RoundedCornerShape(16.dp),
+                fallbackColor = MaterialTheme.colorScheme.surfaceContainer,
+                fallbackBorderColor = MaterialTheme.colorScheme.outlineVariant
+            )
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun ThemeSwatchCard(
+    theme: AppTheme,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val borderColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = theme.previewBg,
+        border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor),
+        modifier = Modifier
+            .width(142.dp)
+            .clickable(onClick = onClick)
+            .testTag("theme_card_${theme.name.lowercase()}")
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Miniature live palette preview
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(theme.previewCard)
+                    .border(0.75.dp, theme.previewInk.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
+                    .padding(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(theme.previewAccent),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "Selected theme",
+                                tint = if (theme.isDark) theme.previewBg else androidx.compose.ui.graphics.Color.White,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .width(54.dp)
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(theme.previewInk.copy(alpha = 0.85f))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(34.dp)
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(theme.previewAccent.copy(alpha = 0.75f))
+                        )
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = theme.displayName,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = theme.previewInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = theme.tagline,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = theme.previewInk.copy(alpha = 0.65f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsActionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    highlight: Boolean = false
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.5f)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (highlight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun StatTile(
+    icon: ImageVector,
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier.glassPanel(
+            shape = RoundedCornerShape(12.dp),
+            fallbackColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            fallbackBorderColor = MaterialTheme.colorScheme.outlineVariant
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}

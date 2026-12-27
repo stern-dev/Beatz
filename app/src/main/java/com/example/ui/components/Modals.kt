@@ -1,0 +1,1000 @@
+package com.example.ui.components
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.example.data.local.EqPreset
+import com.example.data.local.PlaylistWithTracks
+import com.example.data.local.QueueWithTracks
+import com.example.data.local.SleepTimerState
+import com.example.data.local.TrackBookmarkEntity
+import com.example.data.local.TrackEntity
+import com.example.data.lyrics.LrcParser
+import com.example.ui.theme.glassContainerColor
+import com.example.ui.theme.glassDialogColor
+import com.example.ui.theme.glassDividerColor
+import java.util.Locale
+import kotlin.math.roundToInt
+
+@Composable
+fun EqualizerDialog(
+    enabled: Boolean,
+    activePreset: EqPreset,
+    bandGainsDb: List<Float>,
+    bassBoostStrength: Int,
+    virtualizerStrength: Int,
+    loudnessGainMb: Int,
+    onToggleEnabled: (Boolean) -> Unit,
+    onSelectPreset: (EqPreset) -> Unit,
+    onBandChange: (Int, Float) -> Unit,
+    onBassBoostChange: (Int) -> Unit,
+    onVirtualizerChange: (Int) -> Unit,
+    onLoudnessChange: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainer),
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.GraphicEq,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("5-Band Equalizer", style = MaterialTheme.typography.titleLarge)
+                }
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = onToggleEnabled,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                        checkedTrackColor = MaterialTheme.colorScheme.primary
+                    ),
+                    modifier = Modifier.testTag("eq_enable_switch")
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    contentPadding = PaddingValues(vertical = 2.dp)
+                ) {
+                    items(EqPreset.entries) { preset ->
+                        FilterChip(
+                            selected = activePreset == preset,
+                            onClick = { onSelectPreset(preset) },
+                            label = { Text(preset.displayName, style = MaterialTheme.typography.labelSmall) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.primary
+                            )
+                        )
+                    }
+                }
+
+                // Interactive Frequency Response Curve
+                InteractiveEqCurve(
+                    enabled = enabled,
+                    bandGainsDb = bandGainsDb,
+                    onBandTapSet = onBandChange,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(104.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
+                        .testTag("eq_curve_canvas")
+                )
+
+                HorizontalDivider(color = glassDividerColor())
+
+                EqPreset.BAND_LABELS.forEachIndexed { idx, label ->
+                    val gain = bandGainsDb.getOrElse(idx) { 0f }
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = String.format(Locale.US, "%+.1f dB", gain),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Slider(
+                            value = gain,
+                            onValueChange = { onBandChange(idx, it) },
+                            valueRange = -12f..12f,
+                            enabled = enabled,
+                            colors = SliderDefaults.colors(
+                                thumbColor = MaterialTheme.colorScheme.primary,
+                                activeTrackColor = MaterialTheme.colorScheme.primary,
+                                inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant
+                            )
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = glassDividerColor())
+
+                // Bass Boost Control
+                val bassPercent = (bassBoostStrength / 10f).roundToInt()
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Bass Boost",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "$bassPercent%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (enabled && bassPercent > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Slider(
+                        value = bassBoostStrength.toFloat(),
+                        onValueChange = { onBassBoostChange(it.roundToInt()) },
+                        valueRange = 0f..1000f,
+                        enabled = enabled,
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                            inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier.testTag("eq_bass_boost_slider")
+                    )
+                }
+
+                // Virtualizer Control
+                val virtPercent = (virtualizerStrength / 10f).roundToInt()
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Virtualizer (3D Space)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "$virtPercent%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (enabled && virtPercent > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Slider(
+                        value = virtualizerStrength.toFloat(),
+                        onValueChange = { onVirtualizerChange(it.roundToInt()) },
+                        valueRange = 0f..1000f,
+                        enabled = enabled,
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                            inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier.testTag("eq_virtualizer_slider")
+                    )
+                }
+
+                // Loudness Boost Control
+                val loudnessDb = loudnessGainMb / 100f
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Loudness Boost",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = String.format(Locale.US, "+%.1f dB", loudnessDb),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (enabled && loudnessGainMb > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Slider(
+                        value = loudnessGainMb.toFloat(),
+                        onValueChange = { onLoudnessChange(it.roundToInt()) },
+                        valueRange = 0f..1000f,
+                        enabled = enabled,
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                            inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier.testTag("eq_loudness_slider")
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                )
+            ) {
+                Text("Done")
+            }
+        }
+    )
+}
+
+@Composable
+private fun InteractiveEqCurve(
+    enabled: Boolean,
+    bandGainsDb: List<Float>,
+    onBandTapSet: (Int, Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val lineColor = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+    val fillTop = if (enabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.28f) else Color.Transparent
+    val zeroLineColor = MaterialTheme.colorScheme.outlineVariant
+
+    Canvas(
+        modifier = modifier.pointerInput(enabled) {
+            detectTapGestures { offset ->
+                if (!enabled) return@detectTapGestures
+                val padX = 18.dp.toPx()
+                val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
+                val step = usableW / 4f
+                val bandIdx = ((offset.x - padX) / step).roundToInt().coerceIn(0, 4)
+                val padY = 14.dp.toPx()
+                val usableH = (size.height - padY * 2f).coerceAtLeast(1f)
+                val normY = ((offset.y - padY) / usableH).coerceIn(0f, 1f)
+                val gainDb = (1f - normY) * 24f - 12f
+                onBandTapSet(bandIdx, gainDb)
+            }
+        }
+    ) {
+        val padX = 18.dp.toPx()
+        val padY = 14.dp.toPx()
+        val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
+        val usableH = (size.height - padY * 2f).coerceAtLeast(1f)
+        val zeroY = padY + usableH / 2f
+
+        // 0dB reference line
+        drawLine(
+            color = zeroLineColor,
+            start = Offset(padX, zeroY),
+            end = Offset(size.width - padX, zeroY),
+            strokeWidth = 1.dp.toPx()
+        )
+
+        val points = (0..4).map { idx ->
+            val x = padX + (usableW / 4f) * idx
+            val gain = bandGainsDb.getOrElse(idx) { 0f }.coerceIn(-12f, 12f)
+            val norm = (gain + 12f) / 24f
+            val y = padY + usableH * (1f - norm)
+            Offset(x, y)
+        }
+
+        val curvePath = Path().apply {
+            moveTo(points.first().x, points.first().y)
+            for (i in 0 until points.lastIndex) {
+                val p0 = points[i]
+                val p1 = points[i + 1]
+                val midX = (p0.x + p1.x) / 2f
+                cubicTo(midX, p0.y, midX, p1.y, p1.x, p1.y)
+            }
+        }
+
+        val fillPath = Path().apply {
+            addPath(curvePath)
+            lineTo(points.last().x, size.height)
+            lineTo(points.first().x, size.height)
+            close()
+        }
+
+        if (enabled) {
+            drawPath(
+                path = fillPath,
+                brush = Brush.verticalGradient(
+                    colors = listOf(fillTop, Color.Transparent),
+                    startY = 0f,
+                    endY = size.height
+                )
+            )
+        }
+
+        drawPath(
+            path = curvePath,
+            color = lineColor,
+            style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+
+        points.forEach { pt ->
+            drawCircle(color = lineColor, radius = 4.5.dp.toPx(), center = pt)
+        }
+    }
+}
+
+@Composable
+fun SleepTimerDialog(
+    state: SleepTimerState,
+    onSelectMinutes: (Int) -> Unit,
+    onSelectEndOfTrack: () -> Unit,
+    onCancel: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainer),
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Sleep Timer", style = MaterialTheme.typography.titleLarge)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (state.isActive) {
+                    val statusText = if (state.stopAfterCurrentTrack) {
+                        "Will pause when the current song finishes"
+                    } else {
+                        "Remaining: ${LrcParser.formatDuration(state.remainingSeconds * 1000L)}"
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
+                listOf(15, 30, 60).forEach { mins ->
+                    Surface(
+                        onClick = {
+                            onSelectMinutes(mins)
+                            onDismiss()
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        color = glassContainerColor(MaterialTheme.colorScheme.surfaceContainerHigh, strong = true),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("$mins minutes", style = MaterialTheme.typography.bodyLarge)
+                            if (state.label == "${mins}m" && state.remainingSeconds > 0L) {
+                                Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
+
+                Surface(
+                    onClick = {
+                        onSelectEndOfTrack()
+                        onDismiss()
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    color = glassContainerColor(MaterialTheme.colorScheme.surfaceContainerHigh, strong = true),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Stop after current song", style = MaterialTheme.typography.bodyLarge)
+                        if (state.stopAfterCurrentTrack) {
+                            Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            if (state.isActive) {
+                TextButton(onClick = {
+                    onCancel()
+                    onDismiss()
+                }) {
+                    Text("Turn Off", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close")
+            }
+        }
+    )
+}
+
+@Composable
+fun EditInfoDialog(
+    track: TrackEntity,
+    onSave: (title: String?, artist: String?, album: String?) -> Unit,
+    onPickCoverArt: (Uri) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var title by remember(track.id) { mutableStateOf(track.displayTitle) }
+    var artist by remember(track.id) { mutableStateOf(track.displayArtist) }
+    var album by remember(track.id) { mutableStateOf(track.displayAlbum) }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) onPickCoverArt(uri)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainer),
+        title = { Text("Edit Track Info", style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    ArtworkImage(
+                        artworkUri = track.artworkUri,
+                        initials = track.initials,
+                        contentDescription = "Track cover preview",
+                        size = 56.dp,
+                        cornerRadius = 10.dp
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("edit_info_pick_art_button")
+                    ) {
+                        Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Pick Cover Art")
+                    }
+                }
+
+                Text(
+                    text = "Changes are saved locally in Beatz without modifying the original audio file.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Title") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_info_title_input")
+                )
+                OutlinedTextField(
+                    value = artist,
+                    onValueChange = { artist = it },
+                    label = { Text("Artist") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_info_artist_input")
+                )
+                OutlinedTextField(
+                    value = album,
+                    onValueChange = { album = it },
+                    label = { Text("Album") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_info_album_input")
+                )
+            }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = {
+                    onSave(null, null, null)
+                    onDismiss()
+                }) {
+                    Text("Reset", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel")
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSave(title, artist, album)
+                    onDismiss()
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                modifier = Modifier.testTag("edit_info_save_button")
+            ) {
+                Text("Save")
+            }
+        }
+    )
+}
+
+@Composable
+fun EditLyricsDialog(
+    trackTitle: String,
+    initialRawLrc: String,
+    currentPositionMs: Long,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var rawText by remember(trackTitle, initialRawLrc) { mutableStateOf(initialRawLrc) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainer),
+        title = {
+            Column {
+                Text("Edit Synced Lyrics", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    text = trackTitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Format: [mm:ss.xx] Lyric line",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    TextButton(onClick = {
+                        val tag = LrcParser.formatTag(currentPositionMs)
+                        rawText = if (rawText.isEmpty() || rawText.endsWith("\n")) {
+                            "$rawText$tag "
+                        } else {
+                            "$rawText\n$tag "
+                        }
+                    }) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = LrcParser.formatTag(currentPositionMs),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = rawText,
+                    onValueChange = { rawText = it },
+                    placeholder = { Text("[00:04.00] First lyric line...") },
+                    textStyle = MaterialTheme.typography.labelMedium,
+                    minLines = 6,
+                    maxLines = 10,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_lyrics_input")
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSave(rawText)
+                    onDismiss()
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                modifier = Modifier.testTag("edit_lyrics_save_button")
+            ) {
+                Text("Save")
+            }
+        }
+    )
+}
+
+@Composable
+fun TextPromptDialog(
+    title: String,
+    label: String,
+    initialValue: String = "",
+    confirmLabel: String = "Save",
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var text by remember(title, initialValue) { mutableStateOf(initialValue) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainer),
+        title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                label = { Text(label) },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("text_prompt_input")
+            )
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (text.trim().isNotEmpty()) {
+                        onConfirm(text.trim())
+                        onDismiss()
+                    }
+                },
+                enabled = text.trim().isNotEmpty(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                modifier = Modifier.testTag("text_prompt_confirm_button")
+            ) {
+                Text(confirmLabel)
+            }
+        }
+    )
+}
+
+@Composable
+fun QueuePickerDialog(
+    queues: List<QueueWithTracks>,
+    title: String = "Add to Queue",
+    onSelectQueue: (Long) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainer),
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(title, style = MaterialTheme.typography.titleLarge)
+            }
+        },
+        text = {
+            LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
+                items(queues, key = { it.queue.id }) { q ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onSelectQueue(q.queue.id)
+                                onDismiss()
+                            }
+                            .padding(vertical = 12.dp, horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(q.queue.name, style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            text = "${q.tracks.size} tracks",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    HorizontalDivider(color = glassDividerColor())
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        }
+    )
+}
+
+@Composable
+fun PlaylistPickerDialog(
+    playlists: List<PlaylistWithTracks>,
+    title: String = "Add to Playlist",
+    onSelectPlaylist: (Long) -> Unit,
+    onCreateNew: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainer),
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(title, style = MaterialTheme.typography.titleLarge)
+            }
+        },
+        text = {
+            Column {
+                if (playlists.isEmpty()) {
+                    Text(
+                        text = "No playlists yet. Create one to organize your tracks.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    LazyColumn(modifier = Modifier.heightIn(max = 260.dp)) {
+                        items(playlists, key = { it.playlist.id }) { p ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        onSelectPlaylist(p.playlist.id)
+                                        onDismiss()
+                                    }
+                                    .padding(vertical = 12.dp, horizontal = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(p.playlist.name, style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    text = "${p.tracks.size} tracks",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            HorizontalDivider(color = glassDividerColor())
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                TextButton(onClick = {
+                    onDismiss()
+                    onCreateNew()
+                }) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Create New Playlist")
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        }
+    )
+}
+
+@Composable
+fun BookmarksDialog(
+    trackTitle: String,
+    currentPositionMs: Long,
+    bookmarks: List<TrackBookmarkEntity>,
+    onAddBookmark: (positionMs: Long, note: String) -> Unit,
+    onJumpTo: (positionMs: Long) -> Unit,
+    onDeleteBookmark: (Long) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var note by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainer),
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Bookmark, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Bookmarks", style = MaterialTheme.typography.titleLarge)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = trackTitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text("Note at ${LrcParser.formatDuration(currentPositionMs)}") },
+                    placeholder = { Text("e.g., Guitar solo, key quote...") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("bookmark_note_input")
+                )
+                Button(
+                    onClick = {
+                        onAddBookmark(currentPositionMs, note.trim().ifEmpty { "Bookmark" })
+                        note = ""
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("add_bookmark_button")
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Save Bookmark (${LrcParser.formatDuration(currentPositionMs)})")
+                }
+
+                HorizontalDivider(color = glassDividerColor())
+
+                if (bookmarks.isEmpty()) {
+                    Text(
+                        text = "No bookmarks on this track yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                } else {
+                    LazyColumn(modifier = Modifier.heightIn(max = 220.dp)) {
+                        items(bookmarks, key = { it.id }) { mark ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        onJumpTo(mark.positionMs)
+                                        onDismiss()
+                                    }
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = LrcParser.formatDuration(mark.positionMs),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = mark.note,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 2
+                                )
+                                IconButton(
+                                    onClick = { onDeleteBookmark(mark.id) },
+                                    modifier = Modifier.testTag("delete_bookmark_${mark.id}")
+                                ) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = "Delete bookmark",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = glassDividerColor(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)))
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        }
+    )
+}

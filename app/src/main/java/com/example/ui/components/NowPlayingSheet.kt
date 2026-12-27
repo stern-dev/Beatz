@@ -1,0 +1,1085 @@
+package com.example.ui.components
+
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Lyrics
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.local.RepeatModeOption
+import com.example.data.local.TrackBookmarkEntity
+import com.example.data.local.TrackEntity
+import com.example.data.lyrics.LrcParser
+import com.example.data.lyrics.LyricLine
+import com.example.ui.theme.LocalGlassStyle
+import com.example.ui.theme.glassBorderOnly
+import com.example.ui.theme.glassContainerColor
+import com.example.ui.theme.glassPanel
+import kotlinx.coroutines.launch
+import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sin
+
+@Composable
+fun NowPlayingTabContent(
+    track: TrackEntity,
+    queueName: String,
+    isPlaying: Boolean,
+    positionMs: Long,
+    durationMs: Long,
+    shuffleEnabled: Boolean,
+    repeatMode: RepeatModeOption,
+    playbackSpeed: Float,
+    loopStartMs: Long?,
+    loopEndMs: Long?,
+    lyrics: List<LyricLine>,
+    activeLyricIndex: Int,
+    lyricOffsetMs: Long,
+    lyricFontSize: String,
+    bookmarks: List<TrackBookmarkEntity>,
+    onTogglePlay: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onSeekBack10: () -> Unit,
+    onSeekForward10: () -> Unit,
+    onCycleAbLoop: () -> Unit,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onNudgeLyricOffset: (Long) -> Unit,
+    onResetLyricOffset: () -> Unit,
+    onCycleLyricFontSize: () -> Unit,
+    onOpenBookmarks: () -> Unit,
+    onOpenEditInfo: () -> Unit,
+    onOpenEditLyrics: () -> Unit
+) {
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Player, 1 = Lyrics
+
+    val hostView = LocalView.current
+    DisposableEffect(selectedTab) {
+        val shouldKeepAwake = selectedTab == 1
+        hostView.keepScreenOn = shouldKeepAwake
+        onDispose {
+            hostView.keepScreenOn = false
+        }
+    }
+
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubValue by remember { mutableFloatStateOf(0f) }
+
+    val sliderValue = if (isScrubbing) {
+        scrubValue
+    } else if (durationMs > 0L) {
+        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+
+    val displayedPosition = if (isScrubbing) {
+        (scrubValue * durationMs).toLong()
+    } else positionMs
+
+    val glass = LocalGlassStyle.current
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(
+                if (glass.enabled) {
+                    Modifier
+                } else {
+                    Modifier.background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
+                                0.38f to MaterialTheme.colorScheme.surface,
+                                1.0f to MaterialTheme.colorScheme.background
+                            )
+                        )
+                    )
+                }
+            )
+            .testTag("now_playing_tab_content")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 560.dp)
+                .align(Alignment.Center)
+                .padding(horizontal = 20.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Clean header: queue context on left, Favorite + Edit Info on right
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "PLAYING FROM QUEUE",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = queueName,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onToggleFavorite,
+                        modifier = Modifier.testTag("now_playing_favorite_button")
+                    ) {
+                        Icon(
+                            imageVector = if (track.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            contentDescription = if (track.isFavorite) "Remove favorite" else "Add to favorites",
+                            tint = if (track.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenEditInfo,
+                        modifier = Modifier.testTag("now_playing_edit_info_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = "Edit track info",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Centered Player / Synced Lyrics switcher directly above the artwork
+            Row(
+                modifier = Modifier
+                    .glassPanel(
+                        shape = RoundedCornerShape(12.dp),
+                        strong = true,
+                        fallbackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        fallbackBorderColor = MaterialTheme.colorScheme.outlineVariant
+                    )
+                    .padding(3.dp)
+            ) {
+                SegmentTabButton(
+                    label = "Player",
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    modifier = Modifier.testTag("now_playing_tab_player")
+                )
+                SegmentTabButton(
+                    label = "Lyrics",
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    modifier = Modifier.testTag("now_playing_tab_lyrics")
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Body content
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                Crossfade(targetState = selectedTab, label = "np_tab") { tab ->
+                    if (tab == 0) {
+                        BoxWithConstraints(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val artworkSize = (maxHeight - 122.dp).coerceIn(148.dp, 280.dp)
+                            val tightLayout = maxHeight < 300.dp
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                SwipeableAlbumArtwork(
+                                    track = track,
+                                    artworkSize = artworkSize,
+                                    onSwipeNext = onNext,
+                                    onSwipePrevious = onPrevious
+                                )
+
+                                Spacer(modifier = Modifier.height(if (tightLayout) 8.dp else 14.dp))
+
+                                // Live waveform visualizer
+                                LiveWaveformVisualizer(
+                                    isPlaying = isPlaying,
+                                    playbackSpeed = playbackSpeed,
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.86f)
+                                        .height(if (tightLayout) 24.dp else 32.dp)
+                                        .testTag("now_playing_visualizer")
+                                )
+
+                                Spacer(modifier = Modifier.height(if (tightLayout) 6.dp else 12.dp))
+
+                                Text(
+                                    text = track.displayTitle,
+                                    style = if (tightLayout) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = if (tightLayout) 1 else 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "${track.displayArtist} • ${track.displayAlbum}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    } else {
+                        SyncedLyricsPanel(
+                            lyrics = lyrics,
+                            activeLineIndex = activeLyricIndex,
+                            lyricOffsetMs = lyricOffsetMs,
+                            lyricFontSize = lyricFontSize,
+                            onNudgeOffset = onNudgeLyricOffset,
+                            onResetOffset = onResetLyricOffset,
+                            onCycleFontSize = onCycleLyricFontSize,
+                            onSeekLine = { ms -> if (ms >= 0L) onSeek(ms) },
+                            onOpenEditor = onOpenEditLyrics
+                        )
+                    }
+                }
+            }
+
+                // Scrubber + A-B loop & bookmark markers
+                if ((loopStartMs != null || bookmarks.isNotEmpty()) && durationMs > 0L) {
+                    val primaryColor = MaterialTheme.colorScheme.primary
+                    val bookmarkColor = MaterialTheme.colorScheme.tertiary
+                    val startFrac = loopStartMs?.let { (it.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) }
+                    val endFrac = loopEndMs?.let { (it.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) }
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp)
+                            .height(10.dp)
+                    ) {
+                        bookmarks.forEach { mark ->
+                            val bx = (mark.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) * size.width
+                            drawCircle(bookmarkColor, radius = 3.dp.toPx(), center = Offset(bx, size.height / 2f))
+                        }
+                        if (startFrac != null) {
+                            val ax = startFrac * size.width
+                            drawCircle(primaryColor, radius = 4.dp.toPx(), center = Offset(ax, size.height / 2f))
+                            if (endFrac != null) {
+                                val bx = endFrac * size.width
+                                drawLine(
+                                    color = primaryColor,
+                                    start = Offset(ax, size.height / 2f),
+                                    end = Offset(bx, size.height / 2f),
+                                    strokeWidth = 2.5.dp.toPx()
+                                )
+                                drawCircle(primaryColor, radius = 4.dp.toPx(), center = Offset(bx, size.height / 2f))
+                            }
+                        }
+                    }
+                }
+
+                Slider(
+                    value = sliderValue,
+                    onValueChange = {
+                        isScrubbing = true
+                        scrubValue = it
+                    },
+                    onValueChangeFinished = {
+                        onSeek((scrubValue * durationMs).toLong())
+                        isScrubbing = false
+                    },
+                    colors = SliderDefaults.colors(
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        activeTrackColor = MaterialTheme.colorScheme.primary,
+                        inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("now_playing_seek_slider")
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = LrcParser.formatDuration(displayedPosition),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (loopStartMs != null) {
+                        val abLabel = if (loopEndMs != null) {
+                            "A ${LrcParser.formatDuration(loopStartMs)} – B ${LrcParser.formatDuration(loopEndMs)}"
+                        } else {
+                            "A ${LrcParser.formatDuration(loopStartMs)} – Set B"
+                        }
+                        Text(
+                            text = abLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Text(
+                        text = LrcParser.formatDuration(durationMs),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                // Primary transport controls with -10s / +10s
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    IconButton(
+                        onClick = onToggleShuffle,
+                        modifier = Modifier.testTag("np_shuffle_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Shuffle,
+                            contentDescription = if (shuffleEnabled) "Shuffle on" else "Shuffle off",
+                            tint = if (shuffleEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onSeekBack10,
+                        modifier = Modifier.testTag("np_replay10_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Replay10,
+                            contentDescription = "Back 10 seconds",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onPrevious,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("np_prev_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SkipPrevious,
+                            contentDescription = "Previous track",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
+                    Surface(
+                        onClick = onTogglePlay,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .size(64.dp)
+                            .testTag("np_play_pause_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = if (isPlaying) "Pause" else "Play",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(34.dp)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onNext,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("np_next_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SkipNext,
+                            contentDescription = "Next track",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onSeekForward10,
+                        modifier = Modifier.testTag("np_forward10_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Forward10,
+                            contentDescription = "Forward 10 seconds",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onCycleRepeat,
+                        modifier = Modifier.testTag("np_repeat_button")
+                    ) {
+                        Icon(
+                            imageVector = if (repeatMode == RepeatModeOption.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                            contentDescription = "Repeat: ${repeatMode.label}",
+                            tint = if (repeatMode != RepeatModeOption.OFF) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Focused bottom action pair: Bookmarks & A-B Loop
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    UtilityChipButton(
+                        icon = if (bookmarks.isNotEmpty()) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                        label = if (bookmarks.isNotEmpty()) "Marks (${bookmarks.size})" else "Marks",
+                        active = bookmarks.isNotEmpty(),
+                        onClick = onOpenBookmarks,
+                        modifier = Modifier.testTag("np_bookmarks_button")
+                    )
+                    val abChipText = when {
+                        loopStartMs == null -> "A-B"
+                        loopEndMs == null -> "Set B"
+                        else -> "A-B ON"
+                    }
+                    UtilityChipButton(
+                        icon = Icons.Default.Repeat,
+                        label = abChipText,
+                        active = loopStartMs != null,
+                        onClick = onCycleAbLoop,
+                        modifier = Modifier.testTag("np_ab_loop_button")
+                    )
+                }
+        }
+    }
+}
+
+@Composable
+fun NowPlayingEmptyState(
+    onGoToSongs: () -> Unit,
+    onLoadDemoTracks: () -> Unit
+) {
+    val glass = LocalGlassStyle.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(
+                if (glass.enabled) {
+                    Modifier
+                } else {
+                    Modifier.background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f),
+                                0.42f to MaterialTheme.colorScheme.surface,
+                                1.0f to MaterialTheme.colorScheme.background
+                            )
+                        )
+                    )
+                }
+            )
+            .padding(horizontal = 32.dp)
+            .testTag("now_playing_empty_state"),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier.widthIn(max = 380.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(112.dp)
+                    .glassPanel(
+                        shape = CircleShape,
+                        strong = true,
+                        fallbackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        fallbackBorderColor = MaterialTheme.colorScheme.outlineVariant
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MusicNote,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(48.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Nothing Playing Yet",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = "Pick a song from your library or load demo tracks to start listening here.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Button(
+                onClick = onGoToSongs,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("np_empty_browse_songs_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.LibraryMusic,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Browse Songs")
+            }
+            OutlinedButton(
+                onClick = onLoadDemoTracks,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("np_empty_demo_tracks_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MusicNote,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Load Demo Tracks")
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwipeableAlbumArtwork(
+    track: TrackEntity,
+    artworkSize: Dp = 232.dp,
+    onSwipeNext: () -> Unit,
+    onSwipePrevious: () -> Unit
+) {
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val offsetX = remember { Animatable(0f) }
+    val thresholdPx = with(density) { 80.dp.toPx() }
+    val exitShiftPx = with(density) { 260.dp.toPx() }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .pointerInput(track.id) {
+                var crossed = false
+                detectHorizontalDragGestures(
+                    onDragStart = { crossed = false },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        val next = (offsetX.value + dragAmount).coerceIn(-160.dp.toPx(), 160.dp.toPx())
+                        scope.launch { offsetX.snapTo(next) }
+                        val nowCrossed = abs(next) >= thresholdPx
+                        if (nowCrossed && !crossed) {
+                            crossed = true
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        } else if (!nowCrossed && crossed) {
+                            crossed = false
+                        }
+                    },
+                    onDragCancel = {
+                        scope.launch {
+                            offsetX.animateTo(0f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium))
+                        }
+                    },
+                    onDragEnd = {
+                        val finalX = offsetX.value
+                        if (finalX <= -thresholdPx) {
+                            scope.launch {
+                                offsetX.animateTo(-exitShiftPx, tween(110))
+                                onSwipeNext()
+                                offsetX.snapTo(exitShiftPx * 0.25f)
+                                offsetX.animateTo(0f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium))
+                            }
+                        } else if (finalX >= thresholdPx) {
+                            scope.launch {
+                                offsetX.animateTo(exitShiftPx, tween(110))
+                                onSwipePrevious()
+                                offsetX.snapTo(-exitShiftPx * 0.25f)
+                                offsetX.animateTo(0f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium))
+                            }
+                        } else {
+                            scope.launch {
+                                offsetX.animateTo(0f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium))
+                            }
+                        }
+                    }
+                )
+            }
+            .testTag("np_swipeable_artwork")
+    ) {
+        ArtworkImage(
+            artworkUri = track.artworkUri,
+            initials = track.initials,
+            contentDescription = "${track.displayTitle} large cover art (swipe left or right to skip)",
+            size = artworkSize,
+            cornerRadius = 18.dp,
+            modifier = Modifier.graphicsLayer {
+                translationX = offsetX.value
+                rotationZ = (offsetX.value / thresholdPx) * 4.5f
+                alpha = (1f - (abs(offsetX.value) / (exitShiftPx * 1.4f))).coerceIn(0.45f, 1f)
+            }
+        )
+    }
+}
+
+@Composable
+private fun LiveWaveformVisualizer(
+    isPlaying: Boolean,
+    playbackSpeed: Float,
+    modifier: Modifier = Modifier
+) {
+    val barCount = 28
+    var phase by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(isPlaying, playbackSpeed) {
+        if (!isPlaying) return@LaunchedEffect
+        var lastTime = withFrameMillis { it }
+        while (true) {
+            val now = withFrameMillis { it }
+            val dt = ((now - lastTime).coerceIn(0L, 64L)) / 1000f
+            lastTime = now
+            phase += dt * 3.8f * playbackSpeed
+        }
+    }
+
+    val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.tertiary
+    val muted = MaterialTheme.colorScheme.outlineVariant
+
+    Canvas(modifier = modifier) {
+        val gap = 4.dp.toPx()
+        val barWidth = ((size.width - gap * (barCount - 1)) / barCount).coerceAtLeast(2.dp.toPx())
+        val centerY = size.height / 2f
+
+        for (i in 0 until barCount) {
+            val norm = i.toFloat() / (barCount - 1).coerceAtLeast(1)
+            val envelope = sin(norm * PI).toFloat().coerceAtLeast(0.18f)
+            val wave = if (isPlaying) {
+                val w1 = sin(phase * 1.4f + i * 0.52f).toFloat()
+                val w2 = sin(phase * 2.3f - i * 0.31f).toFloat()
+                (0.28f + 0.72f * abs(w1 * 0.62f + w2 * 0.38f)) * envelope
+            } else {
+                (0.14f + 0.22f * abs(sin(i * 0.68f).toFloat())) * envelope
+            }
+
+            val barHeight = (wave * size.height).coerceAtLeast(4.dp.toPx())
+            val x = i * (barWidth + gap)
+            val color = if (isPlaying) {
+                if (wave > 0.55f) secondary else primary.copy(alpha = 0.78f + 0.22f * wave)
+            } else {
+                muted
+            }
+
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(x, centerY - barHeight / 2f),
+                size = Size(barWidth, barHeight),
+                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SyncedLyricsPanel(
+    lyrics: List<LyricLine>,
+    activeLineIndex: Int,
+    lyricOffsetMs: Long,
+    lyricFontSize: String,
+    onNudgeOffset: (Long) -> Unit,
+    onResetOffset: () -> Unit,
+    onCycleFontSize: () -> Unit,
+    onSeekLine: (Long) -> Unit,
+    onOpenEditor: () -> Unit
+) {
+    val listState = rememberLazyListState()
+
+    val baseFontSp = when (lyricFontSize) {
+        "S" -> 13.sp
+        "L" -> 19.sp
+        else -> 15.sp
+    }
+    val activeFontSp = when (lyricFontSize) {
+        "S" -> 15.sp
+        "L" -> 22.sp
+        else -> 18.sp
+    }
+
+    LaunchedEffect(activeLineIndex) {
+        if (activeLineIndex >= 0 && activeLineIndex < lyrics.size) {
+            listState.animateScrollToItem((activeLineIndex - 2).coerceAtLeast(0))
+        }
+    }
+
+    if (lyrics.isEmpty()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                imageVector = Icons.Default.Lyrics,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(44.dp)
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = "No synced lyrics yet",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Place a matching .lrc file in the song's folder or paste lyrics manually.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Button(
+                onClick = onOpenEditor,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                modifier = Modifier.testTag("lyrics_empty_add_button")
+            ) {
+                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Add / Edit Lyrics")
+            }
+        }
+    } else {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Sync offset nudge bar + font size toggle
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Surface(
+                        onClick = { onNudgeOffset(-500L) },
+                        shape = RoundedCornerShape(8.dp),
+                        color = glassContainerColor(MaterialTheme.colorScheme.surfaceContainerHigh, strong = true),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .glassBorderOnly(RoundedCornerShape(8.dp))
+                            .testTag("lyrics_offset_minus_button")
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("-0.5s", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    Surface(
+                        onClick = onResetOffset,
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (lyricOffsetMs != 0L) MaterialTheme.colorScheme.primaryContainer else glassContainerColor(MaterialTheme.colorScheme.surfaceContainer),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .glassBorderOnly(RoundedCornerShape(8.dp))
+                            .testTag("lyrics_offset_reset_button")
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val sec = lyricOffsetMs / 1000.0
+                            Text(
+                                text = String.format(Locale.US, "Sync %+.1fs", sec),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (lyricOffsetMs != 0L) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = { onNudgeOffset(500L) },
+                        shape = RoundedCornerShape(8.dp),
+                        color = glassContainerColor(MaterialTheme.colorScheme.surfaceContainerHigh, strong = true),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .glassBorderOnly(RoundedCornerShape(8.dp))
+                            .testTag("lyrics_offset_plus_button")
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("+0.5s", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+
+                Surface(
+                    onClick = onCycleFontSize,
+                    shape = RoundedCornerShape(8.dp),
+                    color = glassContainerColor(MaterialTheme.colorScheme.surfaceContainerHigh, strong = true),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .glassBorderOnly(RoundedCornerShape(8.dp))
+                        .testTag("lyrics_font_size_button")
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Aa • $lyricFontSize",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentPadding = PaddingValues(vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                itemsIndexed(lyrics) { index, line ->
+                    val isActive = index == activeLineIndex
+                    val hasTimestamp = line.timestampMs >= 0L
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(
+                                if (isActive) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                else Color.Transparent
+                            )
+                            .clickable(enabled = hasTimestamp) { onSeekLine(line.timestampMs) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (hasTimestamp) {
+                            Text(
+                                text = LrcParser.formatDuration(line.timestampMs),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                modifier = Modifier.width(40.dp)
+                            )
+                        }
+                        Text(
+                            text = line.text,
+                            fontSize = if (isActive) activeFontSp else baseFontSp,
+                            lineHeight = if (isActive) activeFontSp * 1.32f else baseFontSp * 1.32f,
+                            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+            OutlinedButton(
+                onClick = onOpenEditor,
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(top = 4.dp)
+            ) {
+                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Edit .lrc Lyrics")
+            }
+        }
+    }
+}
+
+@Composable
+private fun SegmentTabButton(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 22.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun UtilityChipButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val glass = LocalGlassStyle.current
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = if (active) {
+            if (glass.enabled) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+            else MaterialTheme.colorScheme.primaryContainer
+        } else {
+            glassContainerColor(MaterialTheme.colorScheme.surfaceContainer)
+        },
+        modifier = modifier
+            .height(48.dp)
+            .glassBorderOnly(
+                shape = RoundedCornerShape(10.dp),
+                fallbackColor = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else Color.Transparent
+            )
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(17.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
+    }
+}

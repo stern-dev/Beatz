@@ -1,0 +1,118 @@
+package com.example.widget
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.widget.RemoteViews
+import com.example.MainActivity
+import com.example.R
+import com.example.playback.BeatzPlaybackService
+
+class BeatzWidgetProvider : AppWidgetProvider() {
+
+    override fun onUpdate(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray
+    ) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val title = prefs.getString(KEY_TITLE, "Beatz Offline") ?: "Beatz Offline"
+        val artist = prefs.getString(KEY_ARTIST, "Tap to open library") ?: "Tap to open library"
+        val isPlaying = prefs.getBoolean(KEY_PLAYING, false)
+        appWidgetIds.forEach { widgetId ->
+            appWidgetManager.updateAppWidget(
+                widgetId,
+                buildRemoteViews(context, title, artist, isPlaying)
+            )
+        }
+    }
+
+    companion object {
+        private const val PREFS_NAME = "beatz_widget_state"
+        private const val KEY_TITLE = "title"
+        private const val KEY_ARTIST = "artist"
+        private const val KEY_PLAYING = "is_playing"
+
+        fun updateAll(
+            context: Context,
+            title: String,
+            artist: String,
+            isPlaying: Boolean
+        ) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_TITLE, title)
+                .putString(KEY_ARTIST, artist)
+                .putBoolean(KEY_PLAYING, isPlaying)
+                .apply()
+
+            val manager = AppWidgetManager.getInstance(context)
+            val component = ComponentName(context, BeatzWidgetProvider::class.java)
+            val ids = manager.getAppWidgetIds(component)
+            if (ids.isEmpty()) return
+
+            val views = buildRemoteViews(context, title, artist, isPlaying)
+            ids.forEach { manager.updateAppWidget(it, views) }
+        }
+
+        private fun buildRemoteViews(
+            context: Context,
+            title: String,
+            artist: String,
+            isPlaying: Boolean
+        ): RemoteViews {
+            val views = RemoteViews(context.packageName, R.layout.widget_beatz_player)
+            views.setTextViewText(R.id.widget_title, title)
+            views.setTextViewText(R.id.widget_artist, artist)
+            views.setImageViewResource(
+                R.id.widget_play_pause,
+                if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play
+            )
+
+            val openAppIntent = PendingIntent.getActivity(
+                context,
+                100,
+                Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            views.setOnClickPendingIntent(R.id.widget_text_container, openAppIntent)
+            views.setOnClickPendingIntent(R.id.widget_icon, openAppIntent)
+
+            views.setOnClickPendingIntent(
+                R.id.widget_prev,
+                servicePendingIntent(context, 101, BeatzPlaybackService.ACTION_WIDGET_PREV)
+            )
+            views.setOnClickPendingIntent(
+                R.id.widget_play_pause,
+                servicePendingIntent(context, 102, BeatzPlaybackService.ACTION_WIDGET_PLAY_PAUSE)
+            )
+            views.setOnClickPendingIntent(
+                R.id.widget_next,
+                servicePendingIntent(context, 103, BeatzPlaybackService.ACTION_WIDGET_NEXT)
+            )
+            return views
+        }
+
+        private fun servicePendingIntent(
+            context: Context,
+            requestCode: Int,
+            action: String
+        ): PendingIntent {
+            val intent = Intent(context, BeatzPlaybackService::class.java).apply {
+                this.action = action
+            }
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                PendingIntent.getForegroundService(context, requestCode, intent, flags)
+            } else {
+                PendingIntent.getService(context, requestCode, intent, flags)
+            }
+        }
+    }
+}

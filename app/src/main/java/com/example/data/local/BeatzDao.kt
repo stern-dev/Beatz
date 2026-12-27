@@ -1,0 +1,189 @@
+package com.example.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+data class QueueTrackJoined(
+    val queueId: Long,
+    val position: Int,
+    val trackId: Long
+)
+
+data class PlaylistTrackJoined(
+    val playlistId: Long,
+    val position: Int,
+    val trackId: Long
+)
+
+@Dao
+interface BeatzDao {
+    // --- Tracks ---
+    @Query("SELECT * FROM tracks ORDER BY folderName ASC, title ASC")
+    fun observeAllTracks(): Flow<List<TrackEntity>>
+
+    @Query("SELECT * FROM tracks WHERE id = :trackId LIMIT 1")
+    suspend fun getTrackById(trackId: Long): TrackEntity?
+
+    @Query("SELECT * FROM tracks WHERE contentUri = :uri LIMIT 1")
+    suspend fun getTrackByUri(uri: String): TrackEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertTrack(track: TrackEntity): Long
+
+    @Query(
+        "UPDATE tracks SET overrideTitle = :title, overrideArtist = :artist, overrideAlbum = :album WHERE id = :trackId"
+    )
+    suspend fun updateTrackOverrides(trackId: Long, title: String?, artist: String?, album: String?)
+
+    @Query("UPDATE tracks SET artworkUri = :artworkUri WHERE id = :trackId")
+    suspend fun updateTrackArtwork(trackId: Long, artworkUri: String?)
+
+    @Query("UPDATE tracks SET isFavorite = :isFavorite WHERE id = :trackId")
+    suspend fun setTrackFavorite(trackId: Long, isFavorite: Boolean)
+
+    @Query("UPDATE tracks SET playCount = playCount + 1, lastPlayedAt = :timestamp WHERE id = :trackId")
+    suspend fun recordTrackPlay(trackId: Long, timestamp: Long)
+
+    @Query("DELETE FROM tracks WHERE id = :trackId")
+    suspend fun deleteTrackById(trackId: Long)
+
+    // --- Queues ---
+    @Query("SELECT * FROM queues ORDER BY sortOrder ASC, id ASC")
+    fun observeAllQueues(): Flow<List<QueueEntity>>
+
+    @Query("SELECT * FROM queues ORDER BY sortOrder ASC, id ASC")
+    suspend fun getAllQueues(): List<QueueEntity>
+
+    @Query("SELECT * FROM queues WHERE id = :queueId LIMIT 1")
+    suspend fun getQueueById(queueId: Long): QueueEntity?
+
+    @Query("SELECT COUNT(*) FROM queues")
+    suspend fun getQueueCount(): Int
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertQueue(queue: QueueEntity): Long
+
+    @Query("UPDATE queues SET name = :name WHERE id = :queueId")
+    suspend fun renameQueue(queueId: Long, name: String)
+
+    @Query("UPDATE queues SET activeTrackIndex = :index, lastPositionMs = :positionMs WHERE id = :queueId")
+    suspend fun updateQueuePlaybackState(queueId: Long, index: Int, positionMs: Long)
+
+    @Query(
+        """
+        UPDATE queues SET
+            savedSpeed = :speed,
+            savedPitch = :pitch,
+            savedEqEnabled = :eqEnabled,
+            savedEqPreset = :eqPreset,
+            savedEqBandsDb = :eqBandsDb,
+            savedBassBoost = :bassBoost,
+            savedVirtualizer = :virtualizer,
+            savedLoudnessMb = :loudnessMb
+        WHERE id = :queueId
+        """
+    )
+    suspend fun updateQueueAudioSettings(
+        queueId: Long,
+        speed: Float?,
+        pitch: Float?,
+        eqEnabled: Boolean?,
+        eqPreset: String?,
+        eqBandsDb: String?,
+        bassBoost: Int?,
+        virtualizer: Int?,
+        loudnessMb: Int?
+    )
+
+    @Query("DELETE FROM queues WHERE id = :queueId")
+    suspend fun deleteQueueById(queueId: Long)
+
+    @Query("SELECT queueId, position, trackId FROM queue_tracks ORDER BY queueId ASC, position ASC")
+    fun observeAllQueueTrackLinks(): Flow<List<QueueTrackJoined>>
+
+    @Query("SELECT trackId FROM queue_tracks WHERE queueId = :queueId ORDER BY position ASC")
+    suspend fun getQueueTrackIds(queueId: Long): List<Long>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertQueueTracks(entries: List<QueueTrackEntity>)
+
+    @Query("DELETE FROM queue_tracks WHERE queueId = :queueId")
+    suspend fun clearQueueTracks(queueId: Long)
+
+    @Transaction
+    suspend fun replaceQueueTracks(queueId: Long, trackIds: List<Long>) {
+        clearQueueTracks(queueId)
+        if (trackIds.isNotEmpty()) {
+            insertQueueTracks(
+                trackIds.mapIndexed { index, trackId ->
+                    QueueTrackEntity(queueId = queueId, trackId = trackId, position = index)
+                }
+            )
+        }
+    }
+
+    // --- Playlists ---
+    @Query("SELECT * FROM playlists ORDER BY createdAt ASC, id ASC")
+    fun observeAllPlaylists(): Flow<List<PlaylistEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertPlaylist(playlist: PlaylistEntity): Long
+
+    @Query("UPDATE playlists SET name = :name WHERE id = :playlistId")
+    suspend fun renamePlaylist(playlistId: Long, name: String)
+
+    @Query("DELETE FROM playlists WHERE id = :playlistId")
+    suspend fun deletePlaylistById(playlistId: Long)
+
+    @Query("SELECT playlistId, position, trackId FROM playlist_tracks ORDER BY playlistId ASC, position ASC")
+    fun observeAllPlaylistTrackLinks(): Flow<List<PlaylistTrackJoined>>
+
+    @Query("SELECT trackId FROM playlist_tracks WHERE playlistId = :playlistId ORDER BY position ASC")
+    suspend fun getPlaylistTrackIds(playlistId: Long): List<Long>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPlaylistTracks(entries: List<PlaylistTrackEntity>)
+
+    @Query("DELETE FROM playlist_tracks WHERE playlistId = :playlistId")
+    suspend fun clearPlaylistTracks(playlistId: Long)
+
+    @Transaction
+    suspend fun replacePlaylistTracks(playlistId: Long, trackIds: List<Long>) {
+        clearPlaylistTracks(playlistId)
+        if (trackIds.isNotEmpty()) {
+            insertPlaylistTracks(
+                trackIds.mapIndexed { index, trackId ->
+                    PlaylistTrackEntity(playlistId = playlistId, trackId = trackId, position = index)
+                }
+            )
+        }
+    }
+
+    // --- Lyrics ---
+    @Query("SELECT * FROM lyrics")
+    fun observeAllLyrics(): Flow<List<LyricEntity>>
+
+    @Query("SELECT * FROM lyrics WHERE trackId = :trackId LIMIT 1")
+    suspend fun getLyricsByTrackId(trackId: Long): LyricEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLyrics(lyric: LyricEntity)
+
+    @Query("DELETE FROM lyrics WHERE trackId = :trackId")
+    suspend fun deleteLyrics(trackId: Long)
+
+    // --- Track Bookmarks ---
+    @Query("SELECT * FROM track_bookmarks ORDER BY trackId ASC, positionMs ASC")
+    fun observeAllBookmarks(): Flow<List<TrackBookmarkEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBookmark(bookmark: TrackBookmarkEntity): Long
+
+    @Query("DELETE FROM track_bookmarks WHERE id = :bookmarkId")
+    suspend fun deleteBookmarkById(bookmarkId: Long)
+}

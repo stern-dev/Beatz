@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Beatz</string>
+    <string name="widget_description">Compact offline music playback controls for Beatz</string>
+</resources>

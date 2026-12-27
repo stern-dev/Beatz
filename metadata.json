@@ -1,0 +1,6 @@
+{
+  "name": "Beatz",
+  "description": "Lightweight 100% offline local music player with 10 independent queues, folder browsing, synced .lrc lyrics, 5-band equalizer, sleep timer, and tag editing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
