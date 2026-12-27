@@ -33,8 +33,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -82,6 +84,10 @@ import com.example.data.lyrics.LrcParser
 import com.example.ui.theme.glassContainerColor
 import com.example.ui.theme.glassDialogColor
 import com.example.ui.theme.glassDividerColor
+import com.example.ui.theme.glassPanel
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.Box
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -995,6 +1001,258 @@ fun BookmarksDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text("Close") }
+        }
+    )
+}
+
+@Composable
+fun BatchEditTagsDialog(
+    trackCount: Int,
+    onSave: (artist: String?, album: String?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var artist by remember { mutableStateOf("") }
+    var album by remember { mutableStateOf("") }
+    val hasChanges = artist.trim().isNotEmpty() || album.trim().isNotEmpty()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainer),
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Edit Tags ($trackCount)", style = MaterialTheme.typography.titleLarge)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Update artist or album for all $trackCount selected track(s). Leave a field blank to keep existing values.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = artist,
+                    onValueChange = { artist = it },
+                    label = { Text("Artist (leave blank to keep)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("batch_edit_artist_input")
+                )
+                OutlinedTextField(
+                    value = album,
+                    onValueChange = { album = it },
+                    label = { Text("Album (leave blank to keep)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("batch_edit_album_input")
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSave(artist.trim().ifEmpty { null }, album.trim().ifEmpty { null })
+                    onDismiss()
+                },
+                enabled = hasChanges,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                modifier = Modifier.testTag("batch_edit_save_button")
+            ) {
+                Text("Apply")
+            }
+        }
+    )
+}
+
+@Composable
+fun ConfirmDeleteTracksDialog(
+    trackCount: Int,
+    singleTrackTitle: String?,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainer),
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (trackCount == 1) "Delete Track?" else "Delete $trackCount Tracks?",
+                    style = MaterialTheme.typography.titleLarge
+                )
+            }
+        },
+        text = {
+            Text(
+                text = if (trackCount == 1 && !singleTrackTitle.isNullOrBlank()) {
+                    "Remove \"$singleTrackTitle\" from your Beatz library, queues, and playlists? Your original audio file on device storage will remain untouched."
+                } else {
+                    "Remove $trackCount selected tracks from your Beatz library, queues, and playlists? Original audio files on device storage remain untouched."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onConfirm()
+                    onDismiss()
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                ),
+                modifier = Modifier.testTag("confirm_delete_tracks_button")
+            ) {
+                Text("Delete")
+            }
+        }
+    )
+}
+
+@Composable
+fun ShareLyricQuoteDialog(
+    initialQuote: String,
+    trackTitle: String,
+    artist: String,
+    accentColor: Color,
+    onShare: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var quoteText by remember(initialQuote) { mutableStateOf(initialQuote) }
+    val bgColor = MaterialTheme.colorScheme.surfaceContainerLowest
+    val inkColor = MaterialTheme.colorScheme.onSurface
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainer),
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Share, contentDescription = null, tint = accentColor)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Share Lyric Quote", style = MaterialTheme.typography.titleLarge)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                // Live mini preview of the exported card
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    accentColor.copy(alpha = 0.28f),
+                                    bgColor,
+                                    accentColor.copy(alpha = 0.16f)
+                                )
+                            )
+                        )
+                        .border(1.dp, inkColor.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
+                        .padding(18.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "“",
+                            style = MaterialTheme.typography.displaySmall,
+                            color = accentColor,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = quoteText.ifBlank { "Your lyric quote preview..." },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = inkColor,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        HorizontalDivider(
+                            color = accentColor.copy(alpha = 0.55f),
+                            modifier = Modifier.width(42.dp)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Bottom
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = trackTitle,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = inkColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = artist,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = inkColor.copy(alpha = 0.7f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = "BEATZ",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = accentColor
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = quoteText,
+                    onValueChange = { quoteText = it },
+                    label = { Text("Lyric text") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("share_lyric_quote_input")
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val trimmed = quoteText.trim()
+                    if (trimmed.isNotEmpty()) {
+                        onShare(trimmed)
+                        onDismiss()
+                    }
+                },
+                enabled = quoteText.trim().isNotEmpty(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                modifier = Modifier.testTag("share_lyric_quote_confirm_button")
+            ) {
+                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Share Image")
+            }
         }
     )
 }

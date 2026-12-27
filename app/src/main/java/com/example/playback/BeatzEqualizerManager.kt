@@ -1,9 +1,11 @@
 package com.example.playback
 
 import android.media.audiofx.BassBoost
+import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.Virtualizer
+import android.os.Build
 import android.util.Log
 import com.example.data.local.EqPreset
 import kotlin.math.abs
@@ -21,12 +23,14 @@ class BeatzEqualizerManager {
     private var bassBoost: BassBoost? = null
     private var virtualizer: Virtualizer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var dynamicsProcessing: DynamicsProcessing? = null
     private var attachedSessionId: Int = 0
     private var lastEnabled: Boolean = false
     private var lastGainsDb: List<Float> = EqPreset.FLAT.gainsDb
     private var lastBassStrength: Int = 0
     private var lastVirtualizerStrength: Int = 0
     private var lastLoudnessGainMb: Int = 0
+    private var lastNormalizationEnabled: Boolean = false
 
     var isHardwareAvailable: Boolean = false
         private set
@@ -73,6 +77,59 @@ class BeatzEqualizerManager {
             loudnessEnhancer = null
         }
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                val config = DynamicsProcessing.Config.Builder(
+                    DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                    2,
+                    false, 0,
+                    true, 2,
+                    false, 0,
+                    true
+                ).build()
+                dynamicsProcessing = DynamicsProcessing(0, audioSessionId, config).apply {
+                    val mbc = DynamicsProcessing.Mbc(true, true, 2)
+                    // Gentle low/mid-bass leveling
+                    mbc.getBand(0).apply {
+                        isEnabled = true
+                        cutoffFrequency = 250f
+                        attackTime = 8f
+                        releaseTime = 140f
+                        ratio = 3.2f
+                        threshold = -20f
+                        kneeWidth = 6f
+                        noiseGateThreshold = -75f
+                        expanderRatio = 1f
+                        preGain = 2.0f
+                        postGain = 1.5f
+                    }
+                    // Vocal & high-end leveling
+                    mbc.getBand(1).apply {
+                        isEnabled = true
+                        cutoffFrequency = 20_000f
+                        attackTime = 5f
+                        releaseTime = 110f
+                        ratio = 3.5f
+                        threshold = -18f
+                        kneeWidth = 6f
+                        noiseGateThreshold = -75f
+                        expanderRatio = 1f
+                        preGain = 2.0f
+                        postGain = 1.5f
+                    }
+                    setMbcAllChannelsTo(mbc)
+                    val limiter = DynamicsProcessing.Limiter(
+                        true, true, 0, 2f, 60f, 10f, -1.5f, 0f
+                    )
+                    setLimiterAllChannelsTo(limiter)
+                    enabled = lastNormalizationEnabled
+                }
+            } catch (e: Exception) {
+                Log.w("BeatzEQ", "DynamicsProcessing unavailable on session $audioSessionId: ${e.message}")
+                dynamicsProcessing = null
+            }
+        }
+
         applyBands(
             enabled = lastEnabled,
             gainsDb = lastGainsDb,
@@ -80,6 +137,31 @@ class BeatzEqualizerManager {
             virtualizerStrength = lastVirtualizerStrength,
             loudnessGainMb = lastLoudnessGainMb
         )
+        applyNormalization(lastNormalizationEnabled)
+    }
+
+    fun applyNormalization(enabled: Boolean) {
+        lastNormalizationEnabled = enabled
+        val dp = dynamicsProcessing
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && dp != null) {
+            try {
+                dp.enabled = enabled
+            } catch (e: Exception) {
+                Log.w("BeatzEQ", "Failed to toggle DynamicsProcessing: ${e.message}")
+            }
+        }
+        // Refresh LoudnessEnhancer fallback gain when DynamicsProcessing is absent
+        val loud = loudnessEnhancer
+        if (loud != null && dp == null) {
+            try {
+                val baseGain = if (lastEnabled) lastLoudnessGainMb else 0
+                val target = if (enabled) (baseGain + 250).coerceAtMost(1000) else baseGain
+                loud.setTargetGain(target)
+                loud.enabled = target > 0
+            } catch (e: Exception) {
+                Log.w("BeatzEQ", "Failed to apply normalization fallback: ${e.message}")
+            }
+        }
     }
 
     fun applyBands(
@@ -156,8 +238,11 @@ class BeatzEqualizerManager {
         val loud = loudnessEnhancer
         if (loud != null) {
             try {
-                loud.setTargetGain(lastLoudnessGainMb)
-                loud.enabled = enabled && lastLoudnessGainMb > 0
+                val dpActive = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && dynamicsProcessing != null
+                val eqGain = if (enabled) lastLoudnessGainMb else 0
+                val target = if (!dpActive && lastNormalizationEnabled) (eqGain + 250).coerceAtMost(1000) else eqGain
+                loud.setTargetGain(target)
+                loud.enabled = target > 0
             } catch (e: Exception) {
                 Log.w("BeatzEQ", "Failed to apply LoudnessEnhancer: ${e.message}")
             }
@@ -169,10 +254,14 @@ class BeatzEqualizerManager {
         runCatching { bassBoost?.release() }
         runCatching { virtualizer?.release() }
         runCatching { loudnessEnhancer?.release() }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching { dynamicsProcessing?.release() }
+        }
         equalizer = null
         bassBoost = null
         virtualizer = null
         loudnessEnhancer = null
+        dynamicsProcessing = null
         attachedSessionId = 0
         isHardwareAvailable = false
     }

@@ -38,6 +38,11 @@ data class PlayerPreferences(
     val appTheme: String = "OBSIDIAN_EMERALD",
     val amoledBlackEnabled: Boolean = false,
     val glassmorphismEnabled: Boolean = false,
+    val vinylArtworkStyle: Boolean = false,
+    val volumeNormalizationEnabled: Boolean = false,
+    val pauseOnDisconnect: Boolean = true,
+    val resumeOnConnect: Boolean = false,
+    val autoRescanOnLaunch: Boolean = false,
     val sortOption: String = "TITLE",
     val sortAscending: Boolean = true
 )
@@ -63,6 +68,11 @@ class PlayerPreferencesRepository(private val context: Context) {
         val APP_THEME = stringPreferencesKey("app_theme")
         val AMOLED_BLACK = booleanPreferencesKey("amoled_black_enabled")
         val GLASSMORPHISM_ENABLED = booleanPreferencesKey("glassmorphism_enabled")
+        val VINYL_ARTWORK_STYLE = booleanPreferencesKey("vinyl_artwork_style")
+        val VOLUME_NORMALIZATION = booleanPreferencesKey("volume_normalization_enabled")
+        val PAUSE_ON_DISCONNECT = booleanPreferencesKey("pause_on_disconnect")
+        val RESUME_ON_CONNECT = booleanPreferencesKey("resume_on_connect")
+        val AUTO_RESCAN_ON_LAUNCH = booleanPreferencesKey("auto_rescan_on_launch")
         val SORT_OPTION = stringPreferencesKey("sort_option")
         val SORT_ASCENDING = booleanPreferencesKey("sort_ascending")
     }
@@ -97,6 +107,11 @@ class PlayerPreferencesRepository(private val context: Context) {
             appTheme = prefs[Keys.APP_THEME] ?: "OBSIDIAN_EMERALD",
             amoledBlackEnabled = prefs[Keys.AMOLED_BLACK] ?: false,
             glassmorphismEnabled = prefs[Keys.GLASSMORPHISM_ENABLED] ?: false,
+            vinylArtworkStyle = prefs[Keys.VINYL_ARTWORK_STYLE] ?: false,
+            volumeNormalizationEnabled = prefs[Keys.VOLUME_NORMALIZATION] ?: false,
+            pauseOnDisconnect = prefs[Keys.PAUSE_ON_DISCONNECT] ?: true,
+            resumeOnConnect = prefs[Keys.RESUME_ON_CONNECT] ?: false,
+            autoRescanOnLaunch = prefs[Keys.AUTO_RESCAN_ON_LAUNCH] ?: false,
             sortOption = prefs[Keys.SORT_OPTION] ?: "TITLE",
             sortAscending = prefs[Keys.SORT_ASCENDING] ?: true
         )
@@ -187,5 +202,25 @@ class PlayerPreferencesRepository(private val context: Context) {
 
     suspend fun setGlassmorphismEnabled(enabled: Boolean) {
         context.beatzDataStore.edit { it[Keys.GLASSMORPHISM_ENABLED] = enabled }
+    }
+
+    suspend fun setVinylArtworkStyle(enabled: Boolean) {
+        context.beatzDataStore.edit { it[Keys.VINYL_ARTWORK_STYLE] = enabled }
+    }
+
+    suspend fun setVolumeNormalizationEnabled(enabled: Boolean) {
+        context.beatzDataStore.edit { it[Keys.VOLUME_NORMALIZATION] = enabled }
+    }
+
+    suspend fun setPauseOnDisconnect(enabled: Boolean) {
+        context.beatzDataStore.edit { it[Keys.PAUSE_ON_DISCONNECT] = enabled }
+    }
+
+    suspend fun setResumeOnConnect(enabled: Boolean) {
+        context.beatzDataStore.edit { it[Keys.RESUME_ON_CONNECT] = enabled }
+    }
+
+    suspend fun setAutoRescanOnLaunch(enabled: Boolean) {
+        context.beatzDataStore.edit { it[Keys.AUTO_RESCAN_ON_LAUNCH] = enabled }
     }
 }

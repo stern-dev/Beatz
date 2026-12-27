@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -319,6 +320,24 @@ class BeatzViewModel(
                 }
             }
             _isLoading.value = false
+
+            if (prefs.autoRescanOnLaunch && prefs.savedFolderUris.isNotEmpty()) {
+                launch {
+                    val beforeCount = repository.allTracks.first().size
+                    var addedAny = 0
+                    for (uriStr in prefs.savedFolderUris) {
+                        val result = runCatching { importer.importFolder(Uri.parse(uriStr)) }.getOrNull()
+                        if (result != null) addedAny += result.importedCount
+                    }
+                    val afterCount = repository.allTracks.first().size
+                    val netNew = (afterCount - beforeCount).coerceAtLeast(0)
+                    if (netNew > 0) {
+                        _messages.tryEmit("Auto-rescan added $netNew new track(s)")
+                    } else if (addedAny > 0 && beforeCount == 0) {
+                        _messages.tryEmit("Auto-rescan loaded $addedAny track(s)")
+                    }
+                }
+            }
         }
 
         // Sync initial active queue + saved preferences once MediaController connects
@@ -357,6 +376,8 @@ class BeatzViewModel(
                     playbackController.setSkipSilence(prefs.skipSilenceEnabled)
                     playbackController.setCrossfadeSeconds(prefs.crossfadeSeconds)
                     playbackController.applyEqualizer(eqEnabled, eqBands, bass, virt, loud)
+                    playbackController.setVolumeNormalization(prefs.volumeNormalizationEnabled)
+                    playbackController.setHeadsetPreferences(prefs.pauseOnDisconnect, prefs.resumeOnConnect)
                 }
             }
         }
@@ -1044,6 +1065,51 @@ class BeatzViewModel(
         }
     }
 
+    fun toggleVinylArtworkStyle() {
+        val next = !uiState.value.preferences.vinylArtworkStyle
+        viewModelScope.launch {
+            preferencesRepo.setVinylArtworkStyle(next)
+            _messages.tryEmit(if (next) "Spinning vinyl artwork enabled" else "Classic square artwork restored")
+        }
+    }
+
+    fun toggleVolumeNormalization() {
+        val next = !uiState.value.preferences.volumeNormalizationEnabled
+        viewModelScope.launch {
+            preferencesRepo.setVolumeNormalizationEnabled(next)
+            playbackController.setVolumeNormalization(next)
+            _messages.tryEmit(if (next) "Volume normalization enabled" else "Volume normalization off")
+        }
+    }
+
+    fun togglePauseOnDisconnect() {
+        val prefs = uiState.value.preferences
+        val next = !prefs.pauseOnDisconnect
+        viewModelScope.launch {
+            preferencesRepo.setPauseOnDisconnect(next)
+            playbackController.setHeadsetPreferences(next, prefs.resumeOnConnect)
+            _messages.tryEmit(if (next) "Auto-pause on disconnect enabled" else "Auto-pause on disconnect off")
+        }
+    }
+
+    fun toggleResumeOnConnect() {
+        val prefs = uiState.value.preferences
+        val next = !prefs.resumeOnConnect
+        viewModelScope.launch {
+            preferencesRepo.setResumeOnConnect(next)
+            playbackController.setHeadsetPreferences(prefs.pauseOnDisconnect, next)
+            _messages.tryEmit(if (next) "Auto-resume on headset connect enabled" else "Auto-resume on connect off")
+        }
+    }
+
+    fun toggleAutoRescanOnLaunch() {
+        val next = !uiState.value.preferences.autoRescanOnLaunch
+        viewModelScope.launch {
+            preferencesRepo.setAutoRescanOnLaunch(next)
+            _messages.tryEmit(if (next) "Auto-rescan on launch enabled" else "Auto-rescan on launch off")
+        }
+    }
+
     // --- Sleep Timer ---
     fun setSleepTimerMinutes(minutes: Int) {
         sleepJob?.cancel()
@@ -1094,6 +1160,72 @@ class BeatzViewModel(
                 playbackController.updateCurrentItemMetadata(refreshed)
             }
             _messages.tryEmit("Track info saved locally")
+        }
+    }
+
+    fun batchUpdateTrackTags(trackIds: List<Long>, artist: String?, album: String?) {
+        if (trackIds.isEmpty()) return
+        if (artist.isNullOrBlank() && album.isNullOrBlank()) return
+        viewModelScope.launch {
+            repository.batchUpdateTrackTags(trackIds, artist, album)
+            val currentId = uiState.value.currentTrack?.id
+            if (currentId != null && currentId in trackIds) {
+                val refreshed = repository.allTracks.first().firstOrNull { it.id == currentId }
+                if (refreshed != null) {
+                    playbackController.updateCurrentItemMetadata(refreshed)
+                }
+            }
+            _messages.tryEmit("Updated tags for ${trackIds.size} track(s)")
+        }
+    }
+
+    fun deleteTracks(tracks: List<TrackEntity>) {
+        if (tracks.isEmpty()) return
+        val ids = tracks.map { it.id }
+        viewModelScope.launch {
+            val currentId = uiState.value.currentTrack?.id
+            val removedCurrent = currentId != null && currentId in ids
+            val wasPlaying = playbackController.snapshot.value.isPlaying
+            repository.deleteTracks(ids)
+            val activeId = uiState.value.activeQueueId
+            if (activeId > 0L) {
+                val updated = repository.queuesWithTracks.first().firstOrNull { it.queue.id == activeId }
+                if (updated != null) {
+                    val safeIdx = if (updated.tracks.isEmpty()) 0 else updated.queue.activeTrackIndex.coerceIn(0, updated.tracks.lastIndex)
+                    val safePos = if (removedCurrent) 0L else updated.queue.lastPositionMs
+                    playbackController.setQueueItems(
+                        tracks = updated.tracks,
+                        startIndex = safeIdx,
+                        startPositionMs = safePos,
+                        autoPlay = wasPlaying && !removedCurrent && updated.tracks.isNotEmpty()
+                    )
+                }
+            }
+            _messages.tryEmit(if (tracks.size == 1) "Removed \"${tracks.first().displayTitle}\" from library" else "Removed ${tracks.size} tracks from library")
+        }
+    }
+
+    fun removeMissingTracks(context: Context) {
+        viewModelScope.launch {
+            val removedCount = repository.removeMissingTracks(context)
+            if (removedCount > 0) {
+                val activeId = uiState.value.activeQueueId
+                if (activeId > 0L) {
+                    val updated = repository.queuesWithTracks.first().firstOrNull { it.queue.id == activeId }
+                    if (updated != null) {
+                        val safeIdx = if (updated.tracks.isEmpty()) 0 else updated.queue.activeTrackIndex.coerceIn(0, updated.tracks.lastIndex)
+                        playbackController.setQueueItems(
+                            tracks = updated.tracks,
+                            startIndex = safeIdx,
+                            startPositionMs = 0L,
+                            autoPlay = false
+                        )
+                    }
+                }
+                _messages.tryEmit("Removed $removedCount missing file(s) from library")
+            } else {
+                _messages.tryEmit("All library files are intact")
+            }
         }
     }
 

@@ -30,12 +30,15 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MusicNote
@@ -44,15 +47,20 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -94,20 +102,30 @@ import com.example.data.local.TrackBookmarkEntity
 import com.example.data.local.TrackEntity
 import com.example.data.lyrics.LrcParser
 import com.example.data.lyrics.LyricLine
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import com.example.ui.theme.LocalGlassStyle
 import com.example.ui.theme.glassBorderOnly
 import com.example.ui.theme.glassContainerColor
+import com.example.ui.theme.glassDialogColor
+import com.example.ui.theme.glassDividerColor
 import com.example.ui.theme.glassPanel
+import com.example.ui.theme.rememberArtworkAccentColor
+import com.example.ui.util.LyricQuoteSharer
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NowPlayingTabContent(
     track: TrackEntity,
     queueName: String,
+    queueTracks: List<TrackEntity>,
+    currentQueueIndex: Int,
+    vinylArtworkStyle: Boolean,
     isPlaying: Boolean,
     positionMs: Long,
     durationMs: Long,
@@ -136,9 +154,15 @@ fun NowPlayingTabContent(
     onCycleLyricFontSize: () -> Unit,
     onOpenBookmarks: () -> Unit,
     onOpenEditInfo: () -> Unit,
-    onOpenEditLyrics: () -> Unit
+    onOpenEditLyrics: () -> Unit,
+    onJumpToQueueIndex: (Int) -> Unit,
+    onRemoveQueueTrack: (Int) -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Player, 1 = Lyrics
+    var showUpNextSheet by remember { mutableStateOf(false) }
+    var shareQuoteText by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     val hostView = LocalView.current
     DisposableEffect(selectedTab) {
@@ -163,19 +187,35 @@ fun NowPlayingTabContent(
     } else positionMs
 
     val glass = LocalGlassStyle.current
+    val accentTint = rememberArtworkAccentColor(
+        artworkUri = track.artworkUri,
+        fallback = MaterialTheme.colorScheme.primary
+    )
+    val shareBg = MaterialTheme.colorScheme.background
+    val shareInk = MaterialTheme.colorScheme.onSurface
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .then(
                 if (glass.enabled) {
-                    Modifier
+                    Modifier.background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                accentTint.copy(alpha = 0.24f),
+                                accentTint.copy(alpha = 0.08f),
+                                Color.Transparent
+                            ),
+                            center = Offset(540f, 420f),
+                            radius = 960f
+                        )
+                    )
                 } else {
                     Modifier.background(
                         Brush.verticalGradient(
                             colorStops = arrayOf(
-                                0.0f to MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
-                                0.38f to MaterialTheme.colorScheme.surface,
+                                0.0f to accentTint.copy(alpha = 0.34f),
+                                0.42f to MaterialTheme.colorScheme.surface,
                                 1.0f to MaterialTheme.colorScheme.background
                             )
                         )
@@ -291,6 +331,8 @@ fun NowPlayingTabContent(
                                 SwipeableAlbumArtwork(
                                     track = track,
                                     artworkSize = artworkSize,
+                                    vinylStyle = vinylArtworkStyle,
+                                    isPlaying = isPlaying,
                                     onSwipeNext = onNext,
                                     onSwipePrevious = onPrevious
                                 )
@@ -338,7 +380,8 @@ fun NowPlayingTabContent(
                             onResetOffset = onResetLyricOffset,
                             onCycleFontSize = onCycleLyricFontSize,
                             onSeekLine = { ms -> if (ms >= 0L) onSeek(ms) },
-                            onOpenEditor = onOpenEditLyrics
+                            onOpenEditor = onOpenEditLyrics,
+                            onShareQuote = { lineText -> shareQuoteText = lineText }
                         )
                     }
                 }
@@ -526,12 +569,12 @@ fun NowPlayingTabContent(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Focused bottom action pair: Bookmarks & A-B Loop
+                // Focused bottom action trio: Bookmarks, A-B Loop & Up Next
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     UtilityChipButton(
@@ -553,8 +596,176 @@ fun NowPlayingTabContent(
                         onClick = onCycleAbLoop,
                         modifier = Modifier.testTag("np_ab_loop_button")
                     )
+                    UtilityChipButton(
+                        icon = Icons.AutoMirrored.Filled.QueueMusic,
+                        label = "Up Next",
+                        active = showUpNextSheet,
+                        onClick = { showUpNextSheet = true },
+                        modifier = Modifier.testTag("np_up_next_button")
+                    )
                 }
         }
+    }
+
+    if (showUpNextSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showUpNextSheet = false },
+            sheetState = sheetState,
+            containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainer),
+            modifier = Modifier.testTag("up_next_sheet")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 18.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "Up Next",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "$queueName • ${queueTracks.size} track(s)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = { showUpNextSheet = false }) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close queue sheet",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                HorizontalDivider(color = glassDividerColor())
+                if (queueTracks.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(32.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Queue is empty",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(340.dp),
+                        contentPadding = PaddingValues(vertical = 4.dp)
+                    ) {
+                        itemsIndexed(queueTracks, key = { idx, t -> "${t.id}_$idx" }) { idx, qTrack ->
+                            val isCurrent = idx == currentQueueIndex
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        if (isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                        else Color.Transparent
+                                    )
+                                    .clickable {
+                                        onJumpToQueueIndex(idx)
+                                        showUpNextSheet = false
+                                    }
+                                    .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
+                                    .testTag("up_next_row_$idx"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                ArtworkImage(
+                                    artworkUri = qTrack.artworkUri,
+                                    initials = qTrack.initials,
+                                    contentDescription = "${qTrack.displayTitle} artwork",
+                                    size = 42.dp,
+                                    cornerRadius = 8.dp
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (isCurrent) {
+                                            Icon(
+                                                imageVector = Icons.Default.GraphicEq,
+                                                contentDescription = "Now playing",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = qTrack.displayTitle,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(
+                                        text = qTrack.displayArtist,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onRemoveQueueTrack(idx) },
+                                    modifier = Modifier.testTag("up_next_remove_$idx")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Remove from queue",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            HorizontalDivider(
+                                color = glassDividerColor(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                                modifier = Modifier.padding(start = 70.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    shareQuoteText?.let { quote ->
+        ShareLyricQuoteDialog(
+            initialQuote = quote,
+            trackTitle = track.displayTitle,
+            artist = track.displayArtist,
+            accentColor = accentTint,
+            onShare = { finalQuote ->
+                scope.launch {
+                    LyricQuoteSharer.shareLyricQuote(
+                        context = context,
+                        quote = finalQuote,
+                        trackTitle = track.displayTitle,
+                        artist = track.displayArtist,
+                        accentColor = accentTint,
+                        backgroundColor = shareBg,
+                        textColor = shareInk
+                    )
+                }
+            },
+            onDismiss = { shareQuoteText = null }
+        )
     }
 }
 
@@ -663,6 +874,8 @@ fun NowPlayingEmptyState(
 private fun SwipeableAlbumArtwork(
     track: TrackEntity,
     artworkSize: Dp = 232.dp,
+    vinylStyle: Boolean = false,
+    isPlaying: Boolean = false,
     onSwipeNext: () -> Unit,
     onSwipePrevious: () -> Unit
 ) {
@@ -672,6 +885,19 @@ private fun SwipeableAlbumArtwork(
     val offsetX = remember { Animatable(0f) }
     val thresholdPx = with(density) { 80.dp.toPx() }
     val exitShiftPx = with(density) { 260.dp.toPx() }
+    var discAngle by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(vinylStyle, isPlaying) {
+        if (!vinylStyle || !isPlaying) return@LaunchedEffect
+        var lastTime = withFrameMillis { it }
+        while (true) {
+            val now = withFrameMillis { it }
+            val dt = ((now - lastTime).coerceIn(0L, 64L)) / 1000f
+            lastTime = now
+            // ~12 RPM smooth studio spin
+            discAngle = (discAngle + dt * 42f) % 360f
+        }
+    }
 
     Box(
         contentAlignment = Alignment.Center,
@@ -723,18 +949,102 @@ private fun SwipeableAlbumArtwork(
             }
             .testTag("np_swipeable_artwork")
     ) {
-        ArtworkImage(
-            artworkUri = track.artworkUri,
-            initials = track.initials,
-            contentDescription = "${track.displayTitle} large cover art (swipe left or right to skip)",
-            size = artworkSize,
-            cornerRadius = 18.dp,
-            modifier = Modifier.graphicsLayer {
-                translationX = offsetX.value
-                rotationZ = (offsetX.value / thresholdPx) * 4.5f
-                alpha = (1f - (abs(offsetX.value) / (exitShiftPx * 1.4f))).coerceIn(0.45f, 1f)
+        if (vinylStyle) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(artworkSize)
+                    .graphicsLayer {
+                        translationX = offsetX.value
+                        rotationZ = discAngle + (offsetX.value / thresholdPx) * 4.5f
+                        alpha = (1f - (abs(offsetX.value) / (exitShiftPx * 1.4f))).coerceIn(0.45f, 1f)
+                    }
+                    .testTag("np_vinyl_disc")
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val r = size.minDimension / 2f
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    // Outer dark vinyl disc
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0xFF1F2226), Color(0xFF111316), Color(0xFF0A0B0D)),
+                            center = center,
+                            radius = r
+                        ),
+                        radius = r,
+                        center = center
+                    )
+                    // Diagonal specular sheen
+                    drawCircle(
+                        brush = Brush.sweepGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color.White.copy(alpha = 0.09f),
+                                Color.Transparent,
+                                Color.Transparent,
+                                Color.White.copy(alpha = 0.08f),
+                                Color.Transparent
+                            ),
+                            center = center
+                        ),
+                        radius = r * 0.96f,
+                        center = center
+                    )
+                    // Subtle concentric grooves
+                    var grooveR = r * 0.56f
+                    while (grooveR < r * 0.95f) {
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.06f),
+                            radius = grooveR,
+                            center = center,
+                            style = Stroke(width = 1.dp.toPx())
+                        )
+                        grooveR += 6.dp.toPx()
+                    }
+                    // Outer rim
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.14f),
+                        radius = r - 1.dp.toPx(),
+                        center = center,
+                        style = Stroke(width = 1.5.dp.toPx())
+                    )
+                }
+                // Center circular album label
+                ArtworkImage(
+                    artworkUri = track.artworkUri,
+                    initials = track.initials,
+                    contentDescription = "${track.displayTitle} vinyl cover art",
+                    size = artworkSize * 0.52f,
+                    cornerRadius = artworkSize * 0.26f,
+                    modifier = Modifier.border(
+                        width = 2.dp,
+                        color = Color(0xFF2B2F36),
+                        shape = CircleShape
+                    )
+                )
+                // Tiny center spindle hole
+                Box(
+                    modifier = Modifier
+                        .size(14.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.background)
+                        .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                )
             }
-        )
+        } else {
+            ArtworkImage(
+                artworkUri = track.artworkUri,
+                initials = track.initials,
+                contentDescription = "${track.displayTitle} large cover art (swipe left or right to skip)",
+                size = artworkSize,
+                cornerRadius = 18.dp,
+                modifier = Modifier.graphicsLayer {
+                    translationX = offsetX.value
+                    rotationZ = (offsetX.value / thresholdPx) * 4.5f
+                    alpha = (1f - (abs(offsetX.value) / (exitShiftPx * 1.4f))).coerceIn(0.45f, 1f)
+                }
+            )
+        }
     }
 }
 
@@ -806,7 +1116,8 @@ private fun SyncedLyricsPanel(
     onResetOffset: () -> Unit,
     onCycleFontSize: () -> Unit,
     onSeekLine: (Long) -> Unit,
-    onOpenEditor: () -> Unit
+    onOpenEditor: () -> Unit,
+    onShareQuote: (String) -> Unit
 ) {
     val listState = rememberLazyListState()
 
@@ -1001,15 +1312,34 @@ private fun SyncedLyricsPanel(
                     }
                 }
             }
-            OutlinedButton(
-                onClick = onOpenEditor,
+            Row(
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
-                    .padding(top = 4.dp)
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Edit .lrc Lyrics")
+                OutlinedButton(
+                    onClick = onOpenEditor,
+                    modifier = Modifier.testTag("lyrics_edit_button")
+                ) {
+                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Edit .lrc")
+                }
+                OutlinedButton(
+                    onClick = {
+                        val candidate = lyrics.getOrNull(activeLineIndex)?.text?.takeIf { it.isNotBlank() }
+                            ?: lyrics.firstOrNull { it.text.isNotBlank() }?.text
+                            ?: ""
+                        onShareQuote(candidate)
+                    },
+                    modifier = Modifier.testTag("lyrics_share_quote_button")
+                ) {
+                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Share Quote")
+                }
             }
         }
     }

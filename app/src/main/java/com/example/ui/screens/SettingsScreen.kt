@@ -33,8 +33,10 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Palette
@@ -42,6 +44,8 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.Album
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -91,6 +95,11 @@ fun SettingsScreen(
     selectedTheme: AppTheme,
     amoledBlackEnabled: Boolean,
     glassmorphismEnabled: Boolean,
+    vinylArtworkStyle: Boolean,
+    volumeNormalizationEnabled: Boolean,
+    pauseOnDisconnect: Boolean,
+    resumeOnConnect: Boolean,
+    autoRescanOnLaunch: Boolean,
     crossfadeSeconds: Int,
     skipSilenceEnabled: Boolean,
     playbackSpeed: Float,
@@ -100,6 +109,12 @@ fun SettingsScreen(
     onSelectTheme: (AppTheme) -> Unit,
     onToggleAmoledBlack: () -> Unit,
     onToggleGlassmorphism: () -> Unit,
+    onToggleVinylArtwork: () -> Unit,
+    onToggleVolumeNormalization: () -> Unit,
+    onTogglePauseOnDisconnect: () -> Unit,
+    onToggleResumeOnConnect: () -> Unit,
+    onToggleAutoRescanOnLaunch: () -> Unit,
+    onRemoveMissingFiles: () -> Unit,
     onSelectCrossfade: (Int) -> Unit,
     onToggleSkipSilence: () -> Unit,
     onSelectSpeed: (Float) -> Unit,
@@ -275,6 +290,45 @@ fun SettingsScreen(
                                             modifier = Modifier.testTag("settings_glass_switch")
                                         )
                                     }
+                                    HorizontalDivider(color = glassDividerColor())
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(onClick = onToggleVinylArtwork)
+                                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                                            .testTag("settings_vinyl_row"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Album,
+                                            contentDescription = null,
+                                            tint = if (vinylArtworkStyle) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Spinning Vinyl Artwork",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "Rotating grooved disc with center art label",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(
+                                            checked = vinylArtworkStyle,
+                                            onCheckedChange = { onToggleVinylArtwork() },
+                                            colors = SwitchDefaults.colors(
+                                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                                checkedTrackColor = MaterialTheme.colorScheme.primary
+                                            ),
+                                            modifier = Modifier.testTag("settings_vinyl_switch")
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -356,7 +410,133 @@ fun SettingsScreen(
                                         )
                                     }
 
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    HorizontalDivider(color = glassDividerColor())
+
+                                    // Volume Normalization
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(onClick = onToggleVolumeNormalization)
+                                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                                            .testTag("settings_normalization_row"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.VolumeUp,
+                                            contentDescription = null,
+                                            tint = if (volumeNormalizationEnabled) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Volume Normalization",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "Smoothly balance loud and quiet tracks",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(
+                                            checked = volumeNormalizationEnabled,
+                                            onCheckedChange = { onToggleVolumeNormalization() },
+                                            colors = SwitchDefaults.colors(
+                                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                                checkedTrackColor = MaterialTheme.colorScheme.primary
+                                            ),
+                                            modifier = Modifier.testTag("settings_normalization_switch")
+                                        )
+                                    }
+
+                                    HorizontalDivider(color = glassDividerColor())
+
+                                    // Pause on Headset Disconnect
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(onClick = onTogglePauseOnDisconnect)
+                                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                                            .testTag("settings_pause_disconnect_row"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Headphones,
+                                            contentDescription = null,
+                                            tint = if (pauseOnDisconnect) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Pause on Disconnect",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "Auto-pause when headphones unplug or disconnect",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(
+                                            checked = pauseOnDisconnect,
+                                            onCheckedChange = { onTogglePauseOnDisconnect() },
+                                            colors = SwitchDefaults.colors(
+                                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                                checkedTrackColor = MaterialTheme.colorScheme.primary
+                                            ),
+                                            modifier = Modifier.testTag("settings_pause_disconnect_switch")
+                                        )
+                                    }
+
+                                    HorizontalDivider(color = glassDividerColor())
+
+                                    // Auto-Resume on Headset Connect
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(onClick = onToggleResumeOnConnect)
+                                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                                            .testTag("settings_resume_connect_row"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Headphones,
+                                            contentDescription = null,
+                                            tint = if (resumeOnConnect) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Resume on Connect",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "Resume playback when headphones reconnect",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(
+                                            checked = resumeOnConnect,
+                                            onCheckedChange = { onToggleResumeOnConnect() },
+                                            colors = SwitchDefaults.colors(
+                                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                                checkedTrackColor = MaterialTheme.colorScheme.primary
+                                            ),
+                                            modifier = Modifier.testTag("settings_resume_connect_switch")
+                                        )
+                                    }
+
+                                    HorizontalDivider(color = glassDividerColor())
 
                                     // Speed
                                     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -488,7 +668,57 @@ fun SettingsScreen(
                                         },
                                         modifier = Modifier.testTag("settings_import_files_row")
                                     )
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    HorizontalDivider(color = glassDividerColor())
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(onClick = onToggleAutoRescanOnLaunch)
+                                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                                            .testTag("settings_auto_rescan_row"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Refresh,
+                                            contentDescription = null,
+                                            tint = if (autoRescanOnLaunch) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Auto-Rescan on Launch",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "Quietly check saved folders for new audio on start",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(
+                                            checked = autoRescanOnLaunch,
+                                            onCheckedChange = { onToggleAutoRescanOnLaunch() },
+                                            colors = SwitchDefaults.colors(
+                                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                                checkedTrackColor = MaterialTheme.colorScheme.primary
+                                            ),
+                                            modifier = Modifier.testTag("settings_auto_rescan_switch")
+                                        )
+                                    }
+                                    HorizontalDivider(color = glassDividerColor())
+                                    SettingsActionRow(
+                                        icon = Icons.Default.DeleteSweep,
+                                        title = "Remove Missing Files",
+                                        subtitle = "Clean up broken or deleted audio entries",
+                                        enabled = stats.totalTracks > 0,
+                                        onClick = {
+                                            onRemoveMissingFiles()
+                                        },
+                                        modifier = Modifier.testTag("settings_remove_missing_row")
+                                    )
+                                    HorizontalDivider(color = glassDividerColor())
                                     SettingsActionRow(
                                         icon = Icons.Default.MusicNote,
                                         title = "Load Demo Tracks",

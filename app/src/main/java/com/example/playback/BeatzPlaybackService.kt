@@ -1,9 +1,18 @@
 package com.example.playback
 
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -39,6 +48,13 @@ class BeatzPlaybackService : MediaSessionService() {
         const val ACTION_SET_SKIP_SILENCE = "com.example.beatz.SET_SKIP_SILENCE"
         const val EXTRA_SKIP_SILENCE = "skip_silence"
 
+        const val ACTION_SET_NORMALIZATION = "com.example.beatz.SET_NORMALIZATION"
+        const val EXTRA_NORMALIZATION = "normalization"
+
+        const val ACTION_SET_HEADSET_PREFS = "com.example.beatz.SET_HEADSET_PREFS"
+        const val EXTRA_PAUSE_DISCONNECT = "pause_disconnect"
+        const val EXTRA_RESUME_CONNECT = "resume_connect"
+
         const val ACTION_WIDGET_PLAY_PAUSE = "com.example.beatz.WIDGET_PLAY_PAUSE"
         const val ACTION_WIDGET_NEXT = "com.example.beatz.WIDGET_NEXT"
         const val ACTION_WIDGET_PREV = "com.example.beatz.WIDGET_PREV"
@@ -49,6 +65,45 @@ class BeatzPlaybackService : MediaSessionService() {
     private val eqManager = BeatzEqualizerManager()
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    private var pauseOnDisconnect = true
+    private var resumeOnConnect = false
+    private var pausedByDisconnect = false
+    private var audioManager: AudioManager? = null
+
+    private val noisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                if (pauseOnDisconnect && player.isPlaying) {
+                    pausedByDisconnect = true
+                    player.pause()
+                    pushWidgetUpdate()
+                }
+            }
+        }
+    }
+
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+            val isHeadsetConnected = addedDevices?.any { dev ->
+                dev.isSink && when (dev.type) {
+                    AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                    AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                    AudioDeviceInfo.TYPE_USB_HEADSET,
+                    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                    AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+                    AudioDeviceInfo.TYPE_BLE_HEADSET -> true
+                    else -> false
+                }
+            } == true
+
+            if (isHeadsetConnected && resumeOnConnect && pausedByDisconnect && player.mediaItemCount > 0) {
+                pausedByDisconnect = false
+                player.play()
+                pushWidgetUpdate()
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         val audioAttributes = AudioAttributes.Builder()
@@ -58,9 +113,18 @@ class BeatzPlaybackService : MediaSessionService() {
 
         player = ExoPlayer.Builder(this)
             .setAudioAttributes(audioAttributes, true)
-            .setHandleAudioBecomingNoisy(true)
+            .setHandleAudioBecomingNoisy(false)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
+
+        ContextCompat.registerReceiver(
+            this,
+            noisyReceiver,
+            IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        audioManager = getSystemService(AudioManager::class.java)
+        audioManager?.registerAudioDeviceCallback(audioDeviceCallback, Handler(Looper.getMainLooper()))
 
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -88,6 +152,8 @@ class BeatzPlaybackService : MediaSessionService() {
         serviceScope.launch {
             val prefs = prefsRepo.preferencesFlow.first()
             player.skipSilenceEnabled = prefs.skipSilenceEnabled
+            pauseOnDisconnect = prefs.pauseOnDisconnect
+            resumeOnConnect = prefs.resumeOnConnect
             eqManager.attachToSession(player.audioSessionId)
             eqManager.applyBands(
                 enabled = prefs.eqEnabled,
@@ -96,6 +162,7 @@ class BeatzPlaybackService : MediaSessionService() {
                 virtualizerStrength = prefs.virtualizerStrength,
                 loudnessGainMb = prefs.loudnessGainMb
             )
+            eqManager.applyNormalization(prefs.volumeNormalizationEnabled)
             pushWidgetUpdate()
         }
 
@@ -117,6 +184,8 @@ class BeatzPlaybackService : MediaSessionService() {
                     .buildUpon()
                     .add(SessionCommand(ACTION_APPLY_EQ, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_SET_SKIP_SILENCE, Bundle.EMPTY))
+                    .add(SessionCommand(ACTION_SET_NORMALIZATION, Bundle.EMPTY))
+                    .add(SessionCommand(ACTION_SET_HEADSET_PREFS, Bundle.EMPTY))
                     .build()
                 return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                     .setAvailableSessionCommands(sessionCommands)
@@ -143,6 +212,17 @@ class BeatzPlaybackService : MediaSessionService() {
                     ACTION_SET_SKIP_SILENCE -> {
                         val enabled = args.getBoolean(EXTRA_SKIP_SILENCE, false)
                         player.skipSilenceEnabled = enabled
+                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                    }
+                    ACTION_SET_NORMALIZATION -> {
+                        val enabled = args.getBoolean(EXTRA_NORMALIZATION, false)
+                        eqManager.attachToSession(player.audioSessionId)
+                        eqManager.applyNormalization(enabled)
+                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                    }
+                    ACTION_SET_HEADSET_PREFS -> {
+                        pauseOnDisconnect = args.getBoolean(EXTRA_PAUSE_DISCONNECT, true)
+                        resumeOnConnect = args.getBoolean(EXTRA_RESUME_CONNECT, false)
                         return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                     }
                 }
@@ -217,6 +297,8 @@ class BeatzPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(noisyReceiver) }
+        runCatching { audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback) }
         BeatzWidgetProvider.updateAll(this, "Beatz Offline", "Tap to open library", false)
         serviceScope.cancel()
         eqManager.release()

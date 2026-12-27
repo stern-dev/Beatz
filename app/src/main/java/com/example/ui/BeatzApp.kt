@@ -91,7 +91,9 @@ import com.example.data.local.TrackEntity
 import com.example.data.local.TrackSortOption
 import com.example.data.lyrics.LrcParser
 import com.example.data.repository.BeatzRepository
+import com.example.ui.components.BatchEditTagsDialog
 import com.example.ui.components.BookmarksDialog
+import com.example.ui.components.ConfirmDeleteTracksDialog
 import com.example.ui.components.EditInfoDialog
 import com.example.ui.components.EditLyricsDialog
 import com.example.ui.components.EqualizerDialog
@@ -135,6 +137,8 @@ fun BeatzApp(viewModel: BeatzViewModel) {
     var playlistPickerTrack by remember { mutableStateOf<TrackEntity?>(null) }
     var bulkQueuePickerTracks by remember { mutableStateOf<List<TrackEntity>?>(null) }
     var bulkPlaylistPickerTracks by remember { mutableStateOf<List<TrackEntity>?>(null) }
+    var batchEditTracks by remember { mutableStateOf<List<TrackEntity>?>(null) }
+    var deleteConfirmTracks by remember { mutableStateOf<List<TrackEntity>?>(null) }
     var showCreateQueueDialog by remember { mutableStateOf(false) }
     var renamingQueue by remember { mutableStateOf<QueueWithTracks?>(null) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
@@ -243,10 +247,15 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                         when (state.activeTab) {
                             BeatzTab.NOW_PLAYING -> {
                                 val current = state.currentTrack
+                                val activeTracks = state.activeQueue?.tracks.orEmpty()
+                                val currentQueueIdx = activeTracks.indexOfFirst { it.id == current?.id }.coerceAtLeast(0)
                                 if (current != null) {
                                     NowPlayingTabContent(
                                         track = current,
                                         queueName = activeQueueName,
+                                        queueTracks = activeTracks,
+                                        currentQueueIndex = currentQueueIdx,
+                                        vinylArtworkStyle = state.preferences.vinylArtworkStyle,
                                         isPlaying = state.playback.isPlaying,
                                         positionMs = state.effectivePositionMs,
                                         durationMs = state.effectiveDurationMs,
@@ -275,7 +284,9 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                                         onCycleLyricFontSize = viewModel::cycleLyricFontSize,
                                         onOpenBookmarks = { showBookmarksDialog = true },
                                         onOpenEditInfo = { editingTrack = current },
-                                        onOpenEditLyrics = { showEditLyrics = true }
+                                        onOpenEditLyrics = { showEditLyrics = true },
+                                        onJumpToQueueIndex = viewModel::playQueueItemAt,
+                                        onRemoveQueueTrack = viewModel::removeTrackFromQueue
                                     )
                                 } else {
                                     NowPlayingEmptyState(
@@ -329,8 +340,11 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                                 onAddToPlaylist = { playlistPickerTrack = it },
                                 onBulkAddToQueue = { bulkQueuePickerTracks = it },
                                 onBulkAddToPlaylist = { bulkPlaylistPickerTracks = it },
+                                onBulkEditTags = { batchEditTracks = it },
+                                onBulkDeleteTracks = { deleteConfirmTracks = it },
                                 onToggleFavorite = viewModel::toggleFavorite,
-                                onEditInfo = { editingTrack = it }
+                                onEditInfo = { editingTrack = it },
+                                onDeleteTrack = { deleteConfirmTracks = listOf(it) }
                             )
 
                             BeatzTab.SONGS -> AllSongsScreen(
@@ -359,8 +373,11 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                                 onAddToPlaylist = { playlistPickerTrack = it },
                                 onBulkAddToQueue = { bulkQueuePickerTracks = it },
                                 onBulkAddToPlaylist = { bulkPlaylistPickerTracks = it },
+                                onBulkEditTags = { batchEditTracks = it },
+                                onBulkDeleteTracks = { deleteConfirmTracks = it },
                                 onToggleFavorite = viewModel::toggleFavorite,
                                 onEditInfo = { editingTrack = it },
+                                onDeleteTrack = { deleteConfirmTracks = listOf(it) },
                                 onImportFiles = launchFilePicker,
                                 onLoadDemoTracks = viewModel::loadDemoTracks
                             )
@@ -715,6 +732,11 @@ fun BeatzApp(viewModel: BeatzViewModel) {
             selectedTheme = AppTheme.fromName(state.preferences.appTheme),
             amoledBlackEnabled = state.preferences.amoledBlackEnabled,
             glassmorphismEnabled = state.preferences.glassmorphismEnabled,
+            vinylArtworkStyle = state.preferences.vinylArtworkStyle,
+            volumeNormalizationEnabled = state.preferences.volumeNormalizationEnabled,
+            pauseOnDisconnect = state.preferences.pauseOnDisconnect,
+            resumeOnConnect = state.preferences.resumeOnConnect,
+            autoRescanOnLaunch = state.preferences.autoRescanOnLaunch,
             crossfadeSeconds = state.preferences.crossfadeSeconds,
             skipSilenceEnabled = state.preferences.skipSilenceEnabled,
             playbackSpeed = state.preferences.playbackSpeed,
@@ -724,6 +746,12 @@ fun BeatzApp(viewModel: BeatzViewModel) {
             onSelectTheme = { theme -> viewModel.setAppTheme(theme.name, theme.displayName) },
             onToggleAmoledBlack = viewModel::toggleAmoledBlack,
             onToggleGlassmorphism = viewModel::toggleGlassmorphism,
+            onToggleVinylArtwork = viewModel::toggleVinylArtworkStyle,
+            onToggleVolumeNormalization = viewModel::toggleVolumeNormalization,
+            onTogglePauseOnDisconnect = viewModel::togglePauseOnDisconnect,
+            onToggleResumeOnConnect = viewModel::toggleResumeOnConnect,
+            onToggleAutoRescanOnLaunch = viewModel::toggleAutoRescanOnLaunch,
+            onRemoveMissingFiles = { viewModel.removeMissingTracks(context) },
             onSelectCrossfade = viewModel::setCrossfadeSeconds,
             onToggleSkipSilence = viewModel::toggleSkipSilence,
             onSelectSpeed = viewModel::setPlaybackSpeed,
@@ -832,6 +860,25 @@ fun BeatzApp(viewModel: BeatzViewModel) {
             onSelectPlaylist = { pId -> viewModel.addTracksToPlaylist(pId, tracks) },
             onCreateNew = { showCreatePlaylistDialog = true },
             onDismiss = { bulkPlaylistPickerTracks = null }
+        )
+    }
+
+    batchEditTracks?.let { tracks ->
+        BatchEditTagsDialog(
+            trackCount = tracks.size,
+            onSave = { artist, album ->
+                viewModel.batchUpdateTrackTags(tracks.map { it.id }, artist, album)
+            },
+            onDismiss = { batchEditTracks = null }
+        )
+    }
+
+    deleteConfirmTracks?.let { tracks ->
+        ConfirmDeleteTracksDialog(
+            trackCount = tracks.size,
+            singleTrackTitle = tracks.singleOrNull()?.displayTitle,
+            onConfirm = { viewModel.deleteTracks(tracks) },
+            onDismiss = { deleteConfirmTracks = null }
         )
     }
 

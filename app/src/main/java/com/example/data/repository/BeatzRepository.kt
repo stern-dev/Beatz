@@ -1,5 +1,7 @@
 package com.example.data.repository
 
+import android.content.Context
+import android.net.Uri
 import com.example.data.local.BeatzDao
 import com.example.data.local.LyricEntity
 import com.example.data.local.PlaylistEntity
@@ -201,6 +203,42 @@ class BeatzRepository(private val dao: BeatzDao) {
             artist = artist?.trim()?.takeIf { it.isNotEmpty() },
             album = album?.trim()?.takeIf { it.isNotEmpty() }
         )
+    }
+
+    suspend fun batchUpdateTrackTags(trackIds: List<Long>, artist: String?, album: String?) {
+        if (trackIds.isEmpty()) return
+        val cleanArtist = artist?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanAlbum = album?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanArtist != null) dao.batchUpdateArtist(trackIds, cleanArtist)
+        if (cleanAlbum != null) dao.batchUpdateAlbum(trackIds, cleanAlbum)
+    }
+
+    suspend fun deleteTracks(trackIds: List<Long>) {
+        if (trackIds.isEmpty()) return
+        dao.deleteTracksByIds(trackIds)
+    }
+
+    suspend fun removeMissingTracks(context: Context): Int {
+        val tracks = dao.getAllTracksOnce()
+        val missingIds = tracks.filter { track ->
+            val raw = track.contentUri
+            if (raw.isBlank()) return@filter true
+            if (raw.startsWith("android.resource://")) return@filter false
+            val uri = runCatching { Uri.parse(raw) }.getOrNull() ?: return@filter true
+            if (uri.scheme == "file") {
+                val path = uri.path ?: return@filter true
+                return@filter !java.io.File(path).exists()
+            }
+            val exists = runCatching {
+                context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true } ?: false
+            }.getOrDefault(false)
+            !exists
+        }.map { it.id }
+
+        if (missingIds.isNotEmpty()) {
+            dao.deleteTracksByIds(missingIds)
+        }
+        return missingIds.size
     }
 
     suspend fun updateTrackArtwork(trackId: Long, artworkUri: String?) {

@@ -76,8 +76,11 @@ fun FoldersScreen(
     onAddToPlaylist: (TrackEntity) -> Unit,
     onBulkAddToQueue: (List<TrackEntity>) -> Unit,
     onBulkAddToPlaylist: (List<TrackEntity>) -> Unit,
+    onBulkEditTags: (List<TrackEntity>) -> Unit,
+    onBulkDeleteTracks: (List<TrackEntity>) -> Unit,
     onToggleFavorite: (TrackEntity) -> Unit,
-    onEditInfo: (TrackEntity) -> Unit
+    onEditInfo: (TrackEntity) -> Unit,
+    onDeleteTrack: (TrackEntity) -> Unit
 ) {
     val activeFolder = selectedFolderPath?.let { path -> folders.firstOrNull { it.folderPath == path } }
 
@@ -176,53 +179,33 @@ fun FoldersScreen(
             HorizontalDivider(color = glassDividerColor())
 
             AnimatedVisibility(visible = selectionMode && selectedIds.isNotEmpty()) {
-                Surface(
-                    color = glassContainerColor(MaterialTheme.colorScheme.surfaceContainerHigh, strong = true),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                        .border(
-                            1.dp,
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
-                            RoundedCornerShape(10.dp)
-                        ),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly
-                    ) {
-                        TextButton(onClick = {
-                            onPlayTracksNow(selectedTracks, 0)
-                            selectionMode = false
-                            selectedIds = emptySet()
-                        }) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Play")
-                        }
-                        TextButton(onClick = {
-                            onBulkAddToQueue(selectedTracks)
-                            selectionMode = false
-                            selectedIds = emptySet()
-                        }) {
-                            Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Queue")
-                        }
-                        TextButton(onClick = {
-                            onBulkAddToPlaylist(selectedTracks)
-                            selectionMode = false
-                            selectedIds = emptySet()
-                        }) {
-                            Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Playlist")
-                        }
+                BulkSelectionBar(
+                    onPlay = {
+                        onPlayTracksNow(selectedTracks, 0)
+                        selectionMode = false
+                        selectedIds = emptySet()
+                    },
+                    onQueue = {
+                        onBulkAddToQueue(selectedTracks)
+                        selectionMode = false
+                        selectedIds = emptySet()
+                    },
+                    onPlaylist = {
+                        onBulkAddToPlaylist(selectedTracks)
+                        selectionMode = false
+                        selectedIds = emptySet()
+                    },
+                    onEditTags = {
+                        onBulkEditTags(selectedTracks)
+                        selectionMode = false
+                        selectedIds = emptySet()
+                    },
+                    onDelete = {
+                        onBulkDeleteTracks(selectedTracks)
+                        selectionMode = false
+                        selectedIds = emptySet()
                     }
-                }
+                )
             }
 
             LazyColumn(
@@ -253,7 +236,8 @@ fun FoldersScreen(
                         onAddToQueue = { onAddToQueue(track) },
                         onAddToPlaylist = { onAddToPlaylist(track) },
                         onToggleFavorite = { onToggleFavorite(track) },
-                        onEditInfo = { onEditInfo(track) }
+                        onEditInfo = { onEditInfo(track) },
+                        onDeleteFromLibrary = { onDeleteTrack(track) }
                     )
                     HorizontalDivider(
                         color = glassDividerColor(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),

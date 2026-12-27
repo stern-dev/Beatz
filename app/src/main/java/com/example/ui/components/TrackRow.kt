@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
@@ -76,7 +77,8 @@ fun TrackRow(
     onAddToQueue: (() -> Unit)? = null,
     onAddToPlaylist: (() -> Unit)? = null,
     onToggleFavorite: (() -> Unit)? = null,
-    onEditInfo: (() -> Unit)? = null
+    onEditInfo: (() -> Unit)? = null,
+    onDeleteFromLibrary: (() -> Unit)? = null
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -346,6 +348,22 @@ fun TrackRow(
                             onClick = {
                                 menuExpanded = false
                                 onRemove()
+                            }
+                        )
+                    }
+                    if (onDeleteFromLibrary != null) {
+                        DropdownMenuItem(
+                            text = { Text("Delete from Library", color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onDeleteFromLibrary()
                             }
                         )
                     }

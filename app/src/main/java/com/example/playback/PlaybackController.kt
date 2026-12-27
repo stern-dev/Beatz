@@ -285,6 +285,29 @@ class PlaybackController(private val context: Context) {
         )
     }
 
+    fun setVolumeNormalization(enabled: Boolean) {
+        val controller = mediaController ?: return
+        val args = Bundle().apply {
+            putBoolean(BeatzPlaybackService.EXTRA_NORMALIZATION, enabled)
+        }
+        controller.sendCustomCommand(
+            SessionCommand(BeatzPlaybackService.ACTION_SET_NORMALIZATION, Bundle.EMPTY),
+            args
+        )
+    }
+
+    fun setHeadsetPreferences(pauseOnDisconnect: Boolean, resumeOnConnect: Boolean) {
+        val controller = mediaController ?: return
+        val args = Bundle().apply {
+            putBoolean(BeatzPlaybackService.EXTRA_PAUSE_DISCONNECT, pauseOnDisconnect)
+            putBoolean(BeatzPlaybackService.EXTRA_RESUME_CONNECT, resumeOnConnect)
+        }
+        controller.sendCustomCommand(
+            SessionCommand(BeatzPlaybackService.ACTION_SET_HEADSET_PREFS, Bundle.EMPTY),
+            args
+        )
+    }
+
     fun currentPositionMs(): Long = mediaController?.currentPosition ?: _snapshot.value.positionMs
     fun currentMediaItemIndex(): Int = mediaController?.currentMediaItemIndex ?: _snapshot.value.currentIndex
 

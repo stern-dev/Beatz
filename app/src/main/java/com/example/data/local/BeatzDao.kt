@@ -49,8 +49,20 @@ interface BeatzDao {
     @Query("UPDATE tracks SET playCount = playCount + 1, lastPlayedAt = :timestamp WHERE id = :trackId")
     suspend fun recordTrackPlay(trackId: Long, timestamp: Long)
 
+    @Query("SELECT * FROM tracks ORDER BY folderName ASC, title ASC")
+    suspend fun getAllTracksOnce(): List<TrackEntity>
+
+    @Query("UPDATE tracks SET overrideArtist = :artist WHERE id IN (:trackIds)")
+    suspend fun batchUpdateArtist(trackIds: List<Long>, artist: String)
+
+    @Query("UPDATE tracks SET overrideAlbum = :album WHERE id IN (:trackIds)")
+    suspend fun batchUpdateAlbum(trackIds: List<Long>, album: String)
+
     @Query("DELETE FROM tracks WHERE id = :trackId")
     suspend fun deleteTrackById(trackId: Long)
+
+    @Query("DELETE FROM tracks WHERE id IN (:trackIds)")
+    suspend fun deleteTracksByIds(trackIds: List<Long>)
 
     // --- Queues ---
     @Query("SELECT * FROM queues ORDER BY sortOrder ASC, id ASC")
