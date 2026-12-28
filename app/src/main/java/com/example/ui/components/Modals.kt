@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GraphicEq
@@ -91,6 +92,9 @@ import com.example.ui.theme.glassPanel
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Box
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
@@ -1564,13 +1568,30 @@ fun ShareLyricQuoteDialog(
 @Composable
 fun AudioDetailsDialog(
     track: TrackEntity,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    rawLyrics: String? = null
 ) {
     val context = LocalContext.current
     var techInfo by remember(track.id) { mutableStateOf<AudioTechnicalInfo?>(null) }
+    var pathCopied by remember(track.id) { mutableStateOf(false) }
 
     LaunchedEffect(track.id, track.contentUri) {
         techInfo = AudioInfoInspector.inspect(context, track)
+    }
+
+    val lyricsStatus = remember(rawLyrics) {
+        val text = rawLyrics.orEmpty()
+        if (text.isBlank()) {
+            "None"
+        } else {
+            val parsed = LrcParser.parse(text)
+            if (parsed.isNotEmpty()) {
+                "Synced lyrics (${parsed.size} lines)"
+            } else {
+                val plainLines = text.lines().count { it.isNotBlank() }
+                "Plain lyrics ($plainLines lines)"
+            }
+        }
     }
 
     val lastPlayedText = remember(track.lastPlayedAt) {
@@ -1581,6 +1602,8 @@ fun AudioDetailsDialog(
             "Never"
         }
     }
+
+    val displayPath = techInfo?.locationLabel ?: "${track.folderPath}/${track.fileName}".trimStart('/')
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1645,10 +1668,13 @@ fun AudioDetailsDialog(
                     }
                 } else {
                     InfoDetailRow("Format", info.formatLabel)
+                    InfoDetailRow("Codec / MIME", info.codecLabel)
                     InfoDetailRow("Bitrate", info.bitrateLabel)
                     InfoDetailRow("Sample Rate", info.sampleRateLabel)
                     InfoDetailRow("Channels", info.channelsLabel)
                     InfoDetailRow("File Size", info.fileSizeLabel)
+                    InfoDetailRow("Cover Art", info.embeddedCoverLabel)
+                    InfoDetailRow("Lyrics", lyricsStatus)
                     InfoDetailRow("Location", info.locationLabel)
                 }
 
@@ -1660,6 +1686,24 @@ fun AudioDetailsDialog(
                 track.displayTrackNumber?.let { InfoDetailRow("Track #", it.toString()) }
                 InfoDetailRow("Play Count", "${track.playCount}")
                 InfoDetailRow("Last Played", lastPlayedText)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    clipboard?.setPrimaryClip(ClipData.newPlainText("Audio File Path", displayPath))
+                    pathCopied = true
+                },
+                modifier = Modifier.testTag("audio_info_copy_path_button")
+            ) {
+                Icon(
+                    imageVector = if (pathCopied) Icons.Default.Check else Icons.Default.ContentCopy,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(if (pathCopied) "Copied" else "Copy Path")
             }
         },
         confirmButton = {

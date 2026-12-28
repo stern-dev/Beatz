@@ -188,28 +188,26 @@ fun FoldersScreen(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    IconButton(
-                        onClick = { onQueueFolder(activeFolder) },
-                        modifier = Modifier.testTag("folder_queue_all_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.QueueMusic,
-                            contentDescription = "Add folder to queue",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(
-                        onClick = { onPlayTracksNow(activeFolder.tracks, 0) },
-                        modifier = Modifier.testTag("folder_play_all_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.PlayArrow,
-                            contentDescription = "Play folder",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
                 }
             }
+
+            val leafNormalized = remember(activeFolder.folderPath) {
+                normalizeFolderPath(activeFolder.folderPath)
+            }
+            FolderBreadcrumbBar(
+                currentPath = leafNormalized,
+                hasTracks = activeFolder.tracks.isNotEmpty(),
+                onNavigateTo = { targetPath ->
+                    browsePrefix = targetPath
+                    if (targetPath != leafNormalized) {
+                        onOpenFolder(null)
+                    }
+                },
+                onQueueScope = { onQueueFolder(activeFolder) },
+                onPlayScope = { onPlayTracksNow(activeFolder.tracks, 0) },
+                playButtonTestTag = "folder_play_all_button",
+                queueButtonTestTag = "folder_queue_all_button"
+            )
 
             HorizontalDivider(color = glassDividerColor())
 
@@ -379,8 +377,11 @@ fun FoldersScreen(
             }
         }
 
-        val hasAnyNested = remember(folders) {
-            folders.any { normalizeFolderPath(it.folderPath).contains('/') }
+        val scopeTracks = remember(childSubfolders) {
+            childSubfolders.flatMap { it.allTracks }
+        }
+        val scopeLabel = remember(browsePrefix) {
+            if (browsePrefix.isEmpty()) "All Folders" else browsePrefix.substringAfterLast('/')
         }
 
         if (browsePrefix.isNotEmpty()) {
@@ -390,6 +391,25 @@ fun FoldersScreen(
         }
 
         Column(modifier = Modifier.fillMaxSize()) {
+            FolderBreadcrumbBar(
+                currentPath = browsePrefix,
+                hasTracks = scopeTracks.isNotEmpty(),
+                onNavigateTo = { targetPath -> browsePrefix = targetPath },
+                onQueueScope = {
+                    if (scopeTracks.isNotEmpty()) {
+                        onQueueFolder(FolderGroup(browsePrefix.ifEmpty { "All" }, scopeLabel, scopeTracks))
+                    }
+                },
+                onPlayScope = {
+                    if (scopeTracks.isNotEmpty()) {
+                        onPlayTracksNow(scopeTracks, 0)
+                    }
+                },
+                playButtonTestTag = "folders_scope_play_all_button",
+                queueButtonTestTag = "folders_scope_queue_all_button"
+            )
+            HorizontalDivider(color = glassDividerColor())
+
             if (hasSavedFolders || hasAudioPermission || browsePrefix.isNotEmpty()) {
                 Row(
                     modifier = Modifier
@@ -399,8 +419,8 @@ fun FoldersScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (browsePrefix.isEmpty()) "${folders.size} FOLDER(S)"
-                        else "${childSubfolders.size} SUBFOLDER(S)",
+                        text = if (browsePrefix.isEmpty()) "${folders.size} FOLDER(S) • ${scopeTracks.size} TRACK(S)"
+                        else "${childSubfolders.size} SUBFOLDER(S) • ${scopeTracks.size} TRACK(S)",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -412,38 +432,6 @@ fun FoldersScreen(
                             Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Rescan Folders", style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
-                }
-            }
-
-            if (hasAnyNested && browsePrefix.isNotEmpty()) {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    item(key = "root_crumb") {
-                        FilterChip(
-                            selected = browsePrefix.isEmpty(),
-                            onClick = { browsePrefix = "" },
-                            label = { Text("All") },
-                            modifier = Modifier.testTag("folder_breadcrumb_root")
-                        )
-                    }
-                    itemsIndexed(breadcrumbs, key = { _, pair -> pair.first }) { idx, (fullPath, label) ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            FilterChip(
-                                selected = idx == breadcrumbs.lastIndex,
-                                onClick = { browsePrefix = fullPath },
-                                label = { Text(label, maxLines = 1) }
-                            )
                         }
                     }
                 }
@@ -568,6 +556,87 @@ fun FoldersScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun FolderBreadcrumbBar(
+    currentPath: String,
+    hasTracks: Boolean,
+    onNavigateTo: (String) -> Unit,
+    onQueueScope: () -> Unit,
+    onPlayScope: () -> Unit,
+    playButtonTestTag: String,
+    queueButtonTestTag: String
+) {
+    val crumbs = remember(currentPath) {
+        if (currentPath.isEmpty()) emptyList()
+        else {
+            val parts = currentPath.split('/').filter { it.isNotBlank() }
+            parts.indices.map { i -> parts.take(i + 1).joinToString("/") to parts[i] }
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
+            .testTag("folder_breadcrumb_bar"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        LazyRow(
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(end = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            item(key = "crumb_root") {
+                FilterChip(
+                    selected = crumbs.isEmpty(),
+                    onClick = { onNavigateTo("") },
+                    label = { Text("All", maxLines = 1) },
+                    modifier = Modifier.testTag("folder_breadcrumb_root")
+                )
+            }
+            itemsIndexed(crumbs, key = { _, pair -> pair.first }) { idx, (fullPath, label) ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    FilterChip(
+                        selected = idx == crumbs.lastIndex,
+                        onClick = { onNavigateTo(fullPath) },
+                        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        modifier = Modifier.testTag("folder_breadcrumb_$label")
+                    )
+                }
+            }
+        }
+        IconButton(
+            onClick = onQueueScope,
+            enabled = hasTracks,
+            modifier = Modifier.testTag(queueButtonTestTag)
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                contentDescription = "Add current folder to queue",
+                tint = if (hasTracks) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.outline
+            )
+        }
+        IconButton(
+            onClick = onPlayScope,
+            enabled = hasTracks,
+            modifier = Modifier.testTag(playButtonTestTag)
+        ) {
+            Icon(
+                imageVector = Icons.Default.PlayArrow,
+                contentDescription = "Play current folder",
+                tint = if (hasTracks) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+            )
         }
     }
 }

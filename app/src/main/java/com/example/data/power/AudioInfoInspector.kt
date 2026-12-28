@@ -1,6 +1,7 @@
 package com.example.data.power
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
@@ -13,10 +14,12 @@ import java.util.Locale
 
 data class AudioTechnicalInfo(
     val formatLabel: String,
+    val codecLabel: String,
     val bitrateLabel: String,
     val sampleRateLabel: String,
     val channelsLabel: String,
     val fileSizeLabel: String,
+    val embeddedCoverLabel: String,
     val locationLabel: String
 )
 
@@ -26,10 +29,12 @@ object AudioInfoInspector {
         withContext(Dispatchers.IO) {
             val uri = Uri.parse(track.contentUri)
             var mime = ""
+            var trackCodecMime = ""
             var bitrateBps = 0L
             var sampleRateHz = 0
             var channels = 0
             var sizeBytes = -1L
+            var embeddedCoverLabel = "None"
 
             // File size via descriptor or direct path
             if (uri.scheme == "file") {
@@ -43,28 +48,43 @@ object AudioInfoInspector {
                 }
             }
 
-            // MetadataRetriever for bitrate & MIME
+            // MetadataRetriever for bitrate, MIME & bounds-only embedded cover check
             val retriever = MediaMetadataRetriever()
             try {
                 retriever.setDataSource(context, uri)
                 mime = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE).orEmpty()
                 bitrateBps = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)
                     ?.toLongOrNull() ?: 0L
+                val artBytes = runCatching { retriever.embeddedPicture }.getOrNull()
+                if (artBytes != null && artBytes.isNotEmpty()) {
+                    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(artBytes, 0, artBytes.size, opts)
+                    embeddedCoverLabel = if (opts.outWidth > 0 && opts.outHeight > 0) {
+                        "Embedded (${opts.outWidth}×${opts.outHeight}, ${formatBytes(artBytes.size.toLong())})"
+                    } else {
+                        "Embedded (${formatBytes(artBytes.size.toLong())})"
+                    }
+                } else if (!track.artworkUri.isNullOrBlank()) {
+                    embeddedCoverLabel = "External / Custom cover"
+                }
             } catch (_: Exception) {
-                // Keep safe fallbacks for synthetic demo tracks
+                if (!track.artworkUri.isNullOrBlank()) {
+                    embeddedCoverLabel = "External / Custom cover"
+                }
             } finally {
                 runCatching { retriever.release() }
             }
 
-            // MediaExtractor for sample rate & channels
+            // MediaExtractor for sample rate, channels & audio codec MIME
             val extractor = MediaExtractor()
             try {
                 extractor.setDataSource(context, uri, null)
                 for (i in 0 until extractor.trackCount) {
                     val fmt = extractor.getTrackFormat(i)
-                    val trackMime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
-                    if (trackMime.startsWith("audio/")) {
-                        if (mime.isBlank()) mime = trackMime
+                    val tm = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
+                    if (tm.startsWith("audio/")) {
+                        trackCodecMime = tm
+                        if (mime.isBlank()) mime = tm
                         if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
                             sampleRateHz = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                         }
@@ -96,6 +116,12 @@ object AudioInfoInspector {
                 else -> "Audio"
             }
 
+            val codecLabel = when {
+                trackCodecMime.isNotBlank() -> trackCodecMime
+                mime.isNotBlank() -> mime
+                else -> "Unknown"
+            }
+
             val bitrateLabel = if (bitrateBps > 0L) {
                 "${bitrateBps / 1000L} kbps"
             } else {
@@ -117,10 +143,12 @@ object AudioInfoInspector {
 
             AudioTechnicalInfo(
                 formatLabel = formatLabel,
+                codecLabel = codecLabel,
                 bitrateLabel = bitrateLabel,
                 sampleRateLabel = sampleRateLabel,
                 channelsLabel = channelsLabel,
                 fileSizeLabel = fileSizeLabel,
+                embeddedCoverLabel = embeddedCoverLabel,
                 locationLabel = locationLabel
             )
         }

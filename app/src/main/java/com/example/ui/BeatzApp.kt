@@ -1127,6 +1127,7 @@ fun BeatzApp(viewModel: BeatzViewModel) {
         val latest = state.allTracks.firstOrNull { it.id == track.id } ?: track
         AudioDetailsDialog(
             track = latest,
+            rawLyrics = state.lyricsByTrackId[latest.id],
             onDismiss = { fileInfoTrack = null }
         )
     }

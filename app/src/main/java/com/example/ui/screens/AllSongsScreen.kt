@@ -87,7 +87,7 @@ private enum class SongsBrowseMode(val label: String) {
     ALBUMS("Albums"),
     ARTISTS("Artists"),
     GENRES("Genres"),
-    YEARS("Years")
+    YEARS("Release Years")
 }
 
 private data class AlbumSummary(
@@ -1010,64 +1010,87 @@ fun AllSongsScreen(
                 }
 
                 SongsBrowseMode.GENRES -> {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("genres_list"),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(genres, key = { it.name }) { group ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .glassPanel(
-                                        shape = RoundedCornerShape(12.dp),
-                                        fallbackColor = MaterialTheme.colorScheme.surfaceContainer,
-                                        fallbackBorderColor = MaterialTheme.colorScheme.outlineVariant
-                                    )
-                                    .clickable { drillGenreName = group.name }
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
+                    val genresListState = rememberLazyListState()
+                    val genreLetterIndex = remember(genres) {
+                        buildAlphabetIndex(genres) { it.name }
+                    }
+                    val showGenreAz = genreLetterIndex.size >= 2
+
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            state = genresListState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("genres_list"),
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = if (showGenreAz) 36.dp else 16.dp,
+                                top = 10.dp,
+                                bottom = 16.dp
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(genres, key = { it.name }) { group ->
+                                Row(
                                     modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(MaterialTheme.colorScheme.primaryContainer),
-                                    contentAlignment = Alignment.Center
+                                        .fillMaxWidth()
+                                        .glassPanel(
+                                            shape = RoundedCornerShape(12.dp),
+                                            fallbackColor = MaterialTheme.colorScheme.surfaceContainer,
+                                            fallbackBorderColor = MaterialTheme.colorScheme.outlineVariant
+                                        )
+                                        .clickable { drillGenreName = group.name }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                                        .testTag("genre_row_${group.name}"),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.Label,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = group.name,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${group.tracks.size} track(s)",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                IconButton(onClick = { onPlayTracksNow(group.tracks, 0) }) {
-                                    Icon(
-                                        imageVector = Icons.Default.PlayArrow,
-                                        contentDescription = "Play ${group.name}",
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.primaryContainer),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Label,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = group.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${group.tracks.size} track(s)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(onClick = { onPlayTracksNow(group.tracks, 0) }) {
+                                        Icon(
+                                            imageVector = Icons.Default.PlayArrow,
+                                            contentDescription = "Play ${group.name}",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                 }
                             }
+                        }
+
+                        if (showGenreAz) {
+                            AlphabetFastScrollbar(
+                                listState = genresListState,
+                                letterIndexMap = genreLetterIndex,
+                                testTag = "genres_az_fast_scroller"
+                            )
                         }
                     }
                 }
