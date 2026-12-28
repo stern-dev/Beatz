@@ -27,7 +27,8 @@ data class BackupTrackRecord(
     val playCount: Int,
     val lastPlayedAt: Long,
     val savedPositionMs: Long,
-    val rememberPositionOverride: Boolean?
+    val rememberPositionOverride: Boolean?,
+    val rating: Int = 0
 )
 
 data class BackupQueueRecord(
@@ -119,6 +120,7 @@ object BeatzBackupManager {
                     put("lastPlayedAt", t.lastPlayedAt)
                     put("savedPositionMs", t.savedPositionMs)
                     put("rememberPositionOverride", t.rememberPositionOverride ?: JSONObject.NULL)
+                    put("rating", t.rating.coerceIn(0, 5))
                 }
             )
         }
@@ -265,7 +267,8 @@ object BeatzBackupManager {
                     playCount = o.optInt("playCount", 0),
                     lastPlayedAt = o.optLong("lastPlayedAt", 0L),
                     savedPositionMs = o.optLong("savedPositionMs", 0L),
-                    rememberPositionOverride = o.optNullableBoolean("rememberPositionOverride")
+                    rememberPositionOverride = o.optNullableBoolean("rememberPositionOverride"),
+                    rating = o.optInt("rating", 0).coerceIn(0, 5)
                 )
             }
         }

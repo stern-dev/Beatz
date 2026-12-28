@@ -20,10 +20,16 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
@@ -34,11 +40,15 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.VerticalAlignBottom
+import androidx.compose.material.icons.filled.VerticalAlignTop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -72,7 +82,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import com.example.R
-import androidx.compose.material.icons.automirrored.filled.Sort
 import com.example.data.local.CollectionSortOption
 import com.example.data.local.QueueWithTracks
 import com.example.data.local.TrackEntity
@@ -117,18 +126,34 @@ fun QueuesScreen(
     onJumpToAlbum: (String) -> Unit = {},
     onJumpToArtist: (String) -> Unit = {},
     onJumpToFolder: (String) -> Unit = {},
-    onOpenFileInfo: (TrackEntity) -> Unit = {}
+    onOpenFileInfo: (TrackEntity) -> Unit = {},
+    onBulkRemoveSelected: (Set<Int>) -> Unit = {},
+    onBulkMoveToTop: (Set<Int>) -> Unit = {},
+    onBulkMoveToBottom: (Set<Int>) -> Unit = {},
+    onBulkAddToQueue: (List<TrackEntity>) -> Unit = {},
+    onBulkAddToPlaylist: (List<TrackEntity>) -> Unit = {},
+    onBulkRateTracks: (List<Long>, Int) -> Unit = { _, _ -> }
 ) {
     val activeQueue = queues.firstOrNull { it.queue.id == activeQueueId } ?: queues.firstOrNull()
     var reorderMode by remember { mutableStateOf(false) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedIndices by remember(activeQueue?.queue?.id, activeQueue?.tracks?.size) {
+        mutableStateOf(setOf<Int>())
+    }
+    var rateMenuExpanded by remember { mutableStateOf(false) }
     var queueMenuExpanded by remember { mutableStateOf(false) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
 
-    // Live drag-and-drop state
+    // Live drag-and-drop state calibrated for compact vs standard list density
     var draggingIndex by remember { mutableStateOf<Int?>(null) }
     var dragAccumulatedY by remember { mutableFloatStateOf(0f) }
-    val rowHeightPx = with(LocalDensity.current) { 64.dp.toPx() }
+    val rowHeightPx = with(LocalDensity.current) { (if (compactListMode) 44.dp else 64.dp).toPx() }
     val haptics = LocalHapticFeedback.current
+
+    BackHandler(enabled = selectionMode) {
+        selectionMode = false
+        selectedIndices = emptySet()
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Horizontal multi-queue selector strip (up to 10 queues)
@@ -158,26 +183,42 @@ fun QueuesScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = q.queue.name,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1
-                        )
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(
-                                    if (selected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f)
-                                    else MaterialTheme.colorScheme.surfaceContainerHighest
+                        Column(verticalArrangement = Arrangement.Center) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = q.queue.name,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1
                                 )
-                                .padding(horizontal = 5.dp, vertical = 1.dp)
-                        ) {
-                            Text(
-                                text = q.tracks.size.toString(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(
+                                            if (selected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f)
+                                            else MaterialTheme.colorScheme.surfaceContainerHighest
+                                        )
+                                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                                ) {
+                                    Text(
+                                        text = q.tracks.size.toString(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            if (q.tracks.isNotEmpty() && q.queue.lastPositionMs > 0L) {
+                                Text(
+                                    text = "Saved ${LrcParser.formatDuration(q.queue.lastPositionMs)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f)
+                                    else MaterialTheme.colorScheme.primary,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
@@ -228,33 +269,83 @@ fun QueuesScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = activeQueue.queue.name,
+                        text = if (selectionMode) "${selectedIndices.size} selected" else activeQueue.queue.name,
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    val savedPosText = if (activeQueue.tracks.isNotEmpty() && activeQueue.queue.lastPositionMs > 0L) {
-                        " • Saved at ${LrcParser.formatDuration(activeQueue.queue.lastPositionMs)}"
+                    val savedTrack = activeQueue.tracks.getOrNull(activeQueue.queue.activeTrackIndex)
+                    val savedDetail = if (!selectionMode && savedTrack != null && activeQueue.queue.lastPositionMs > 0L) {
+                        " • \"${savedTrack.displayTitle.take(20)}\" @ ${LrcParser.formatDuration(activeQueue.queue.lastPositionMs)}"
                     } else ""
-                    val reorderHint = if (reorderMode) " • Drag handles to reorder" else ""
+                    val modeHint = when {
+                        selectionMode -> "Tap tracks to toggle selection"
+                        reorderMode -> " • Drag handles to reorder"
+                        else -> ""
+                    }
                     Text(
-                        text = "${activeQueue.tracks.size} track(s)$savedPosText$reorderHint",
+                        text = if (selectionMode) modeHint else "${activeQueue.tracks.size} track(s)$savedDetail$modeHint",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (reorderMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (reorderMode || selectionMode) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                if (activeQueue.tracks.size > 1) {
+                if (selectionMode) {
+                    TextButton(onClick = {
+                        selectedIndices = if (selectedIndices.size == activeQueue.tracks.size) {
+                            emptySet()
+                        } else {
+                            activeQueue.tracks.indices.toSet()
+                        }
+                    }) {
+                        Text(if (selectedIndices.size == activeQueue.tracks.size) "None" else "All")
+                    }
                     IconButton(
-                        onClick = { reorderMode = !reorderMode },
-                        modifier = Modifier.testTag("toggle_reorder_button")
+                        onClick = {
+                            selectionMode = false
+                            selectedIndices = emptySet()
+                        },
+                        modifier = Modifier.testTag("queue_selection_close_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Default.SwapVert,
-                            contentDescription = "Reorder queue",
-                            tint = if (reorderMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Exit selection mode",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                } else {
+                    if (activeQueue.tracks.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                reorderMode = false
+                                selectionMode = true
+                                selectedIndices = emptySet()
+                            },
+                            modifier = Modifier.testTag("queue_select_mode_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Checklist,
+                                contentDescription = "Select tracks in queue",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    if (activeQueue.tracks.size > 1) {
+                        IconButton(
+                            onClick = { reorderMode = !reorderMode },
+                            modifier = Modifier.testTag("toggle_reorder_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.SwapVert,
+                                contentDescription = "Reorder queue",
+                                tint = if (reorderMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
 
@@ -445,7 +536,9 @@ fun QueuesScreen(
             }
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
                 contentPadding = PaddingValues(bottom = 16.dp)
             ) {
                 itemsIndexed(
@@ -455,9 +548,10 @@ fun QueuesScreen(
                     val isCurrent = track.id == currentTrackId && index == activeQueue.queue.activeTrackIndex ||
                         (currentTrackId == null && index == activeQueue.queue.activeTrackIndex)
                     val isDraggingThis = draggingIndex == index
+                    val isSelected = index in selectedIndices
 
-                    val dragHandleMod = if (reorderMode) {
-                        Modifier.pointerInput(activeQueue.queue.id, activeQueue.tracks.size, index) {
+                    val dragHandleMod = if (reorderMode && !selectionMode) {
+                        Modifier.pointerInput(activeQueue.queue.id, activeQueue.tracks.size, index, rowHeightPx) {
                             detectVerticalDragGestures(
                                 onDragStart = {
                                     draggingIndex = index
@@ -476,12 +570,12 @@ fun QueuesScreen(
                                     change.consume()
                                     val activeDragIdx = draggingIndex ?: return@detectVerticalDragGestures
                                     dragAccumulatedY += dragAmount
-                                    if (dragAccumulatedY > rowHeightPx * 0.65f && activeDragIdx < activeQueue.tracks.lastIndex) {
+                                    if (dragAccumulatedY > rowHeightPx * 0.6f && activeDragIdx < activeQueue.tracks.lastIndex) {
                                         onMoveTrack(activeDragIdx, activeDragIdx + 1)
                                         draggingIndex = activeDragIdx + 1
                                         dragAccumulatedY -= rowHeightPx
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    } else if (dragAccumulatedY < -rowHeightPx * 0.65f && activeDragIdx > 0) {
+                                    } else if (dragAccumulatedY < -rowHeightPx * 0.6f && activeDragIdx > 0) {
                                         onMoveTrack(activeDragIdx, activeDragIdx - 1)
                                         draggingIndex = activeDragIdx - 1
                                         dragAccumulatedY += rowHeightPx
@@ -497,8 +591,22 @@ fun QueuesScreen(
                         isActive = isCurrent,
                         isPlaying = isCurrent && isPlaying,
                         hasSyncedLyrics = track.id in lyricsTrackIds,
-                        onClick = { onPlayQueueItemAt(index) },
-                        showReorderControls = reorderMode,
+                        isSelectionMode = selectionMode,
+                        isSelected = isSelected,
+                        onClick = {
+                            if (selectionMode) {
+                                selectedIndices = if (isSelected) selectedIndices - index else selectedIndices + index
+                            } else {
+                                onPlayQueueItemAt(index)
+                            }
+                        },
+                        onLongClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            reorderMode = false
+                            selectionMode = true
+                            selectedIndices = selectedIndices + index
+                        },
+                        showReorderControls = reorderMode && !selectionMode,
                         isDragging = isDraggingThis,
                         dragHandleModifier = dragHandleMod,
                         canMoveUp = index > 0,
@@ -525,6 +633,113 @@ fun QueuesScreen(
                         color = glassDividerColor(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                         modifier = Modifier.padding(start = if (compactListMode) 62.dp else 74.dp)
                     )
+                }
+            }
+
+            // Sticky Queue Multi-Select Action Bar
+            AnimatedVisibility(visible = selectionMode && selectedIndices.isNotEmpty()) {
+                val chosenTracks = remember(activeQueue.tracks, selectedIndices) {
+                    activeQueue.tracks.filterIndexed { idx, _ -> idx in selectedIndices }
+                }
+                Surface(
+                    color = glassDialogColor(MaterialTheme.colorScheme.surfaceContainerHigh),
+                    tonalElevation = 6.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("queue_multiselect_bar")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = {
+                                onBulkMoveToTop(selectedIndices)
+                                selectionMode = false
+                                selectedIndices = emptySet()
+                            },
+                            modifier = Modifier.testTag("queue_bulk_top_button")
+                        ) {
+                            Icon(Icons.Default.VerticalAlignTop, contentDescription = "Move to top", tint = MaterialTheme.colorScheme.primary)
+                        }
+                        IconButton(
+                            onClick = {
+                                onBulkMoveToBottom(selectedIndices)
+                                selectionMode = false
+                                selectedIndices = emptySet()
+                            },
+                            modifier = Modifier.testTag("queue_bulk_bottom_button")
+                        ) {
+                            Icon(Icons.Default.VerticalAlignBottom, contentDescription = "Move to bottom", tint = MaterialTheme.colorScheme.primary)
+                        }
+                        IconButton(
+                            onClick = {
+                                onBulkAddToQueue(chosenTracks)
+                                selectionMode = false
+                                selectedIndices = emptySet()
+                            },
+                            modifier = Modifier.testTag("queue_bulk_queue_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Send to queue")
+                        }
+                        IconButton(
+                            onClick = {
+                                onBulkAddToPlaylist(chosenTracks)
+                                selectionMode = false
+                                selectedIndices = emptySet()
+                            },
+                            modifier = Modifier.testTag("queue_bulk_playlist_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "Add to playlist")
+                        }
+                        Box {
+                            IconButton(
+                                onClick = { rateMenuExpanded = true },
+                                modifier = Modifier.testTag("queue_bulk_rate_button")
+                            ) {
+                                Icon(Icons.Default.Star, contentDescription = "Rate selected tracks", tint = MaterialTheme.colorScheme.primary)
+                            }
+                            DropdownMenu(
+                                expanded = rateMenuExpanded,
+                                onDismissRequest = { rateMenuExpanded = false },
+                                containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            ) {
+                                (5 downTo 1).forEach { stars ->
+                                    DropdownMenuItem(
+                                        text = { Text("${"★".repeat(stars)}  ($stars)") },
+                                        onClick = {
+                                            rateMenuExpanded = false
+                                            onBulkRateTracks(chosenTracks.map { it.id }, stars)
+                                            selectionMode = false
+                                            selectedIndices = emptySet()
+                                        }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Clear Rating") },
+                                    onClick = {
+                                        rateMenuExpanded = false
+                                        onBulkRateTracks(chosenTracks.map { it.id }, 0)
+                                        selectionMode = false
+                                        selectedIndices = emptySet()
+                                    }
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                onBulkRemoveSelected(selectedIndices)
+                                selectionMode = false
+                                selectedIndices = emptySet()
+                            },
+                            modifier = Modifier.testTag("queue_bulk_remove_button")
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = "Remove selected", tint = MaterialTheme.colorScheme.error)
+                        }
+                    }
                 }
             }
         }

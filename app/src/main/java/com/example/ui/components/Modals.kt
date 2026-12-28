@@ -708,7 +708,8 @@ fun EditInfoDialog(
     onSave: (title: String?, artist: String?, album: String?) -> Unit,
     onSaveExtended: ((title: String?, artist: String?, album: String?, genre: String?, year: Int?, trackNumber: Int?, albumArtist: String?) -> Unit)? = null,
     onPickCoverArt: (Uri) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onSetRating: ((Int) -> Unit)? = null
 ) {
     var title by remember(track.id) { mutableStateOf(track.displayTitle) }
     var artist by remember(track.id) { mutableStateOf(track.displayArtist) }
@@ -765,6 +766,41 @@ fun EditInfoDialog(
                         Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Pick Cover Art")
+                    }
+                }
+
+                if (onSetRating != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = if (track.rating > 0) "Rating (${track.rating}★)" else "Rating",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            (1..5).forEach { star ->
+                                IconButton(
+                                    onClick = {
+                                        val next = if (track.rating == star) 0 else star
+                                        onSetRating(next)
+                                    },
+                                    modifier = Modifier.testTag("edit_info_rate_star_$star")
+                                ) {
+                                    Text(
+                                        text = if (star <= track.rating) "★" else "☆",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = if (star <= track.rating) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -903,15 +939,22 @@ fun EditLyricsDialog(
     initialRawLrc: String,
     currentPositionMs: Long,
     onSave: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    isPlaying: Boolean = false,
+    onTogglePlay: () -> Unit = {},
+    onSeek: (Long) -> Unit = {}
 ) {
     var rawText by remember(trackTitle, initialRawLrc) { mutableStateOf(initialRawLrc) }
+    var syncMode by remember { mutableStateOf(false) }
+    var syncDrafts by remember(trackTitle, initialRawLrc) {
+        mutableStateOf(LrcParser.toSyncDrafts(initialRawLrc))
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainer),
         title = {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Edit Synced Lyrics", style = MaterialTheme.typography.titleLarge)
                 Text(
                     text = trackTitle,
@@ -921,44 +964,89 @@ fun EditLyricsDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = "Format: [mm:ss.xx] Lyric line",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    FilterChip(
+                        selected = !syncMode,
+                        onClick = {
+                            if (syncMode) {
+                                rawText = LrcParser.serializeSyncDrafts(syncDrafts)
+                                syncMode = false
+                            }
+                        },
+                        label = { Text("Text") },
+                        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("edit_lyrics_mode_text")
                     )
-                    TextButton(onClick = {
-                        val tag = LrcParser.formatTag(currentPositionMs)
-                        rawText = if (rawText.isEmpty() || rawText.endsWith("\n")) {
-                            "$rawText$tag "
-                        } else {
-                            "$rawText\n$tag "
-                        }
-                    }) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Text(
-                            text = LrcParser.formatTag(currentPositionMs),
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    }
+                    FilterChip(
+                        selected = syncMode,
+                        onClick = {
+                            if (!syncMode) {
+                                syncDrafts = LrcParser.toSyncDrafts(rawText)
+                                syncMode = true
+                            }
+                        },
+                        label = { Text("Live Sync") },
+                        leadingIcon = { Icon(Icons.Default.Timer, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("edit_lyrics_mode_sync")
+                    )
                 }
-                OutlinedTextField(
-                    value = rawText,
-                    onValueChange = { rawText = it },
-                    placeholder = { Text("[00:04.00] First lyric line...") },
-                    textStyle = MaterialTheme.typography.labelMedium,
-                    minLines = 6,
-                    maxLines = 10,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("edit_lyrics_input")
-                )
+
+                if (syncMode) {
+                    LyricsLiveSyncBody(
+                        drafts = syncDrafts,
+                        currentPositionMs = currentPositionMs,
+                        isPlaying = isPlaying,
+                        onTogglePlay = onTogglePlay,
+                        onSeek = onSeek,
+                        onDraftsChange = { syncDrafts = it }
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Format: [mm:ss.xx] Lyric line",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        TextButton(onClick = {
+                            val tag = LrcParser.formatTag(currentPositionMs)
+                            rawText = if (rawText.isEmpty() || rawText.endsWith("\n")) {
+                                "$rawText$tag "
+                            } else {
+                                "$rawText\n$tag "
+                            }
+                        }) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = LrcParser.formatTag(currentPositionMs),
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = rawText,
+                        onValueChange = { rawText = it },
+                        placeholder = { Text("Paste plain lyrics or [00:04.00] First line...") },
+                        textStyle = MaterialTheme.typography.labelMedium,
+                        minLines = 6,
+                        maxLines = 10,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("edit_lyrics_input")
+                    )
+                }
             }
         },
         dismissButton = {
@@ -967,7 +1055,8 @@ fun EditLyricsDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    onSave(rawText)
+                    val output = if (syncMode) LrcParser.serializeSyncDrafts(syncDrafts) else rawText
+                    onSave(output)
                     onDismiss()
                 },
                 colors = ButtonDefaults.buttonColors(
@@ -1685,6 +1774,7 @@ fun AudioDetailsDialog(
                 track.displayYear?.let { InfoDetailRow("Year", it.toString()) }
                 track.displayTrackNumber?.let { InfoDetailRow("Track #", it.toString()) }
                 InfoDetailRow("Play Count", "${track.playCount}")
+                if (track.rating in 1..5) InfoDetailRow("Rating", "${"★".repeat(track.rating)}${"☆".repeat(5 - track.rating)} (${track.rating}/5)")
                 InfoDetailRow("Last Played", lastPlayedText)
             }
         },

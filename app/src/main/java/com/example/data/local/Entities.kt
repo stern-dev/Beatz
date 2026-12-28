@@ -37,7 +37,8 @@ data class TrackEntity(
     val overrideTrackNumber: Int? = null,
     val overrideAlbumArtist: String? = null,
     val savedPositionMs: Long = 0L,
-    val rememberPositionOverride: Boolean? = null
+    val rememberPositionOverride: Boolean? = null,
+    val rating: Int = 0
 ) {
     val displayTitle: String
         get() = overrideTitle?.takeIf { it.isNotBlank() } ?: title.ifBlank { fileName.substringBeforeLast('.') }

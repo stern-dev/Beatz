@@ -131,6 +131,8 @@ import com.example.ui.screens.BeatzStatsSummary
 import com.example.ui.screens.FoldersScreen
 import com.example.ui.screens.PlaylistsScreen
 import com.example.ui.screens.QueuesScreen
+import androidx.compose.material.icons.filled.Search
+import com.example.ui.components.UnifiedSearchOverlay
 import com.example.ui.screens.SettingsPowerSections
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.WrapScreen
@@ -168,6 +170,7 @@ fun BeatzApp(viewModel: BeatzViewModel) {
     var showImportMenu by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showWrap by remember { mutableStateOf(false) }
+    var showUnifiedSearch by remember { mutableStateOf(false) }
     var editingTrack by remember { mutableStateOf<TrackEntity?>(null) }
     var fileInfoTrack by remember { mutableStateOf<TrackEntity?>(null) }
     var queuePickerTrack by remember { mutableStateOf<TrackEntity?>(null) }
@@ -462,7 +465,8 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                                         onJumpToArtist = viewModel::jumpToArtist,
                                         onJumpToFolder = viewModel::jumpToFolder,
                                         onOpenFileInfo = { fileInfoTrack = current },
-                                        onSetRepeatOneCount = viewModel::setRepeatOneTargetCount
+                                        onSetRepeatOneCount = viewModel::setRepeatOneTargetCount,
+                                        onRateTrack = { r -> viewModel.setTrackRating(current.id, r) }
                                     )
                                 } else {
                                     NowPlayingEmptyState(
@@ -510,7 +514,13 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                                 onJumpToAlbum = viewModel::jumpToAlbum,
                                 onJumpToArtist = viewModel::jumpToArtist,
                                 onJumpToFolder = viewModel::jumpToFolder,
-                                onOpenFileInfo = { fileInfoTrack = it }
+                                onOpenFileInfo = { fileInfoTrack = it },
+                                onBulkRemoveSelected = viewModel::removeSelectedTracksFromQueue,
+                                onBulkMoveToTop = { idxs -> viewModel.moveSelectedTracksInQueueToEdge(idxs, toTop = true) },
+                                onBulkMoveToBottom = { idxs -> viewModel.moveSelectedTracksInQueueToEdge(idxs, toTop = false) },
+                                onBulkAddToQueue = { list -> bulkQueuePickerTracks = list },
+                                onBulkAddToPlaylist = { list -> bulkPlaylistPickerTracks = list },
+                                onBulkRateTracks = viewModel::setRatingForTracks
                             )
 
                             BeatzTab.FOLDERS -> FoldersScreen(
@@ -733,6 +743,17 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                                     )
                                 }
                             }
+                        }
+
+                        IconButton(
+                            onClick = { showUnifiedSearch = true },
+                            modifier = Modifier.testTag("topbar_search_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = "Search library",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
 
                         IconButton(
@@ -1060,7 +1081,11 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                     onSetNotificationCustomActions = viewModel::setNotificationCustomActions,
                     onSetWidgetConfig = viewModel::setWidgetConfig,
                     onSetSkipIntervalSec = viewModel::setSkipIntervalSeconds,
-                    onToggleCompactListMode = viewModel::toggleCompactListMode
+                    onToggleCompactListMode = viewModel::toggleCompactListMode,
+                    onSetSmartResumeRewindSec = viewModel::setSmartResumeRewindSec,
+                    onSetSmartResumeMinPauseSec = viewModel::setSmartResumeMinPauseSec,
+                    onSetAutoResumeOnLaunch = viewModel::setAutoResumeOnLaunch,
+                    onSetKeepPlayingOnQueueSwitch = viewModel::setKeepPlayingOnQueueSwitch
                 )
             }
         )
@@ -1141,6 +1166,7 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                 viewModel.saveTrackInfo(latestTrack.id, t, a, al, g, y, tn, aa)
             },
             onPickCoverArt = { uri -> viewModel.updateTrackCoverArt(latestTrack.id, uri) },
+            onSetRating = { r -> viewModel.setTrackRating(latestTrack.id, r) },
             onDismiss = { editingTrack = null }
         )
     }
@@ -1152,7 +1178,10 @@ fun BeatzApp(viewModel: BeatzViewModel) {
             initialRawLrc = state.currentTrackRawLrc,
             currentPositionMs = state.effectivePositionMs,
             onSave = { raw -> viewModel.saveLyrics(track.id, raw) },
-            onDismiss = { showEditLyrics = false }
+            onDismiss = { showEditLyrics = false },
+            isPlaying = state.playback.isPlaying,
+            onTogglePlay = viewModel::togglePlayPause,
+            onSeek = viewModel::seekTo
         )
     }
 
@@ -1260,6 +1289,8 @@ fun BeatzApp(viewModel: BeatzViewModel) {
         val editing = editingSmartPlaylist
         SmartPlaylistBuilderDialog(
             initial = editing,
+            libraryTracks = state.allTracks,
+            lyricsTrackIds = lyricsTrackIds,
             onSave = { name, rulesJson, matchAll ->
                 if (editing == null) {
                     viewModel.createSmartPlaylist(name, rulesJson, matchAll)
@@ -1358,6 +1389,39 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                     Text("Not Now")
                 }
             }
+        )
+    }
+
+    if (showUnifiedSearch) {
+        val recentList = remember(state.preferences.recentSearchesCsv) {
+            state.preferences.recentSearchesCsv
+                .split("|")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+        }
+        UnifiedSearchOverlay(
+            allTracks = state.allTracks,
+            playlists = state.playlists,
+            smartPlaylists = smartPlaylists,
+            lyricsByTrackId = state.lyricsByTrackId,
+            recentSearches = recentList,
+            onCommitRecentSearch = viewModel::addRecentSearch,
+            onClearRecentSearches = viewModel::clearRecentSearches,
+            onPlayTrack = { track -> viewModel.playTracksNow(listOf(track), 0) },
+            onPlayTrackAtTimestamp = viewModel::playTrackWithSeek,
+            onJumpToAlbum = viewModel::jumpToAlbum,
+            onJumpToArtist = viewModel::jumpToArtist,
+            onJumpToGenre = { genre ->
+                viewModel.selectTab(BeatzTab.SONGS)
+                viewModel.updateSearchQuery(genre)
+            },
+            onJumpToFolder = viewModel::jumpToFolder,
+            onOpenPlaylist = { pId ->
+                viewModel.selectTab(BeatzTab.PLAYLISTS)
+                viewModel.openPlaylist(pId)
+            },
+            onOpenPlaylistsTab = { viewModel.selectTab(BeatzTab.PLAYLISTS) },
+            onDismiss = { showUnifiedSearch = false }
         )
     }
 }

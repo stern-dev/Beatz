@@ -62,8 +62,13 @@ import com.example.data.local.SmartPlaylistEntity
 import com.example.data.local.TrackEntity
 import com.example.data.power.BeatzBackupPayload
 import com.example.data.power.DuplicateGroup
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import com.example.data.power.SmartPlaylistConfig
 import com.example.data.power.SmartPlaylistEngine
+import com.example.data.power.SmartPlaylistSort
 import com.example.data.power.SmartRule
+import com.example.data.power.SmartRuleCategory
 import com.example.data.power.SmartRuleField
 import com.example.ui.theme.glassBorderOnly
 import com.example.ui.theme.glassDialogColor
@@ -77,30 +82,72 @@ import java.util.Locale
 fun SmartPlaylistBuilderDialog(
     initial: SmartPlaylistEntity? = null,
     onSave: (name: String, rulesJson: String, matchAll: Boolean) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    libraryTracks: List<TrackEntity> = emptyList(),
+    lyricsTrackIds: Set<Long> = emptySet()
 ) {
+    val initialConfig = remember(initial?.id, initial?.rulesJson) {
+        initial?.let { SmartPlaylistEngine.decodeConfig(it.rulesJson) } ?: SmartPlaylistConfig()
+    }
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var matchAll by remember { mutableStateOf(initial?.matchAll ?: true) }
+    var sortOrder by remember { mutableStateOf(initialConfig.sortOrder) }
+    var trackLimit by remember { mutableStateOf(initialConfig.trackLimit) }
     val rules = remember {
         mutableStateListOf<SmartRule>().apply {
-            val decoded = initial?.let { SmartPlaylistEngine.decodeRules(it.rulesJson) }.orEmpty()
-            if (decoded.isNotEmpty()) addAll(decoded) else add(SmartRule(SmartRuleField.NEVER_PLAYED))
+            if (initialConfig.rules.isNotEmpty()) addAll(initialConfig.rules)
+            else add(SmartRule(SmartRuleField.NEVER_PLAYED))
         }
     }
     var pendingField by remember { mutableStateOf<SmartRuleField?>(null) }
     var pendingValue by remember { mutableStateOf("") }
+
+    val liveMatchCount = remember(rules.toList(), matchAll, sortOrder, trackLimit, libraryTracks, lyricsTrackIds) {
+        if (libraryTracks.isEmpty()) 0
+        else SmartPlaylistEngine.evaluateConfig(
+            config = SmartPlaylistConfig(
+                rules = rules.toList(),
+                sortOrder = sortOrder,
+                trackLimit = trackLimit
+            ),
+            matchAll = matchAll,
+            tracks = libraryTracks,
+            lyricsTrackIds = lyricsTrackIds
+        ).size
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainerHigh),
         modifier = Modifier.glassBorderOnly(RoundedCornerShape(24.dp)),
         icon = { Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-        title = { Text(if (initial == null) "New Smart List" else "Edit Smart List") },
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(if (initial == null) "New Smart List" else "Edit Smart List")
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag("smart_list_live_count")
+                ) {
+                    Text(
+                        text = "$liveMatchCount match",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        },
         text = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 420.dp)
+                    .heightIn(max = 460.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -108,7 +155,7 @@ fun SmartPlaylistBuilderDialog(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text("Smart List Name") },
-                    placeholder = { Text("e.g. Fresh Unplayed Gems") },
+                    placeholder = { Text("e.g. Top Rated Fresh Gems") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -131,7 +178,11 @@ fun SmartPlaylistBuilderDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Switch(checked = matchAll, onCheckedChange = { matchAll = it })
+                    Switch(
+                        checked = matchAll,
+                        onCheckedChange = { matchAll = it },
+                        modifier = Modifier.testTag("smart_list_match_all_switch")
+                    )
                 }
 
                 Text(
@@ -170,8 +221,144 @@ fun SmartPlaylistBuilderDialog(
 
                 HorizontalDivider(color = glassDividerColor())
 
+                // Categorized rule chips
+                SmartRuleCategory.entries.forEach { category ->
+                    val fields = remember(category) {
+                        SmartRuleField.entries.filter { it.category == category }
+                    }
+                    Text(
+                        text = category.label.uppercase(Locale.US),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        fields.forEach { field ->
+                            FilterChip(
+                                selected = pendingField == field,
+                                onClick = {
+                                    if (field.needsValue) {
+                                        pendingField = field
+                                        pendingValue = if (field.isRatingStars) "4" else ""
+                                    } else {
+                                        if (rules.none { it.field == field }) {
+                                            rules += SmartRule(field)
+                                        }
+                                        pendingField = null
+                                    }
+                                },
+                                label = { Text(field.label, maxLines = 1) },
+                                modifier = Modifier.testTag("smart_rule_chip_${field.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+
+                // Dynamic value editor for the selected rule field
+                pendingField?.let { field ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainer)
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Configure: ${field.label}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        if (field.isRatingStars) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                (1..5).forEach { stars ->
+                                    FilterChip(
+                                        selected = pendingValue == stars.toString(),
+                                        onClick = {
+                                            rules += SmartRule(field, stars.toString())
+                                            pendingField = null
+                                            pendingValue = ""
+                                        },
+                                        label = { Text("${stars}★") },
+                                        modifier = Modifier.testTag("smart_rating_preset_$stars")
+                                    )
+                                }
+                            }
+                        } else {
+                            val quickPresets = when (field) {
+                                SmartRuleField.ADDED_WITHIN_DAYS,
+                                SmartRuleField.ADDED_OLDER_THAN_DAYS -> listOf("7", "14", "30", "90", "365")
+                                SmartRuleField.PLAY_COUNT_AT_LEAST,
+                                SmartRuleField.PLAY_COUNT_AT_MOST,
+                                SmartRuleField.PLAY_COUNT_EXACT -> listOf("1", "3", "5", "10", "25")
+                                else -> emptyList()
+                            }
+                            if (quickPresets.isNotEmpty()) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    quickPresets.forEach { preset ->
+                                        FilterChip(
+                                            selected = pendingValue == preset,
+                                            onClick = {
+                                                rules += SmartRule(field, preset)
+                                                pendingField = null
+                                                pendingValue = ""
+                                            },
+                                            label = {
+                                                Text(
+                                                    if (field == SmartRuleField.ADDED_WITHIN_DAYS ||
+                                                        field == SmartRuleField.ADDED_OLDER_THAN_DAYS
+                                                    ) "${preset}d" else preset
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = pendingValue,
+                                    onValueChange = { input ->
+                                        pendingValue = if (field.isNumeric) input.filter { it.isDigit() } else input
+                                    },
+                                    label = { Text(field.label) },
+                                    placeholder = { Text(field.placeholder) },
+                                    singleLine = true,
+                                    keyboardOptions = if (field.isNumeric) {
+                                        KeyboardOptions(keyboardType = KeyboardType.Number)
+                                    } else {
+                                        KeyboardOptions.Default
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("smart_rule_value_input")
+                                )
+                                IconButton(
+                                    onClick = {
+                                        if (pendingValue.isNotBlank()) {
+                                            rules += SmartRule(field, pendingValue.trim())
+                                            pendingField = null
+                                            pendingValue = ""
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("smart_rule_add_confirm_button")
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = "Add rule", tint = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = glassDividerColor())
+
+                // Output Sort Order
                 Text(
-                    text = "ADD RULE",
+                    text = "SORT ORDER",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -179,49 +366,33 @@ fun SmartPlaylistBuilderDialog(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    SmartRuleField.entries.forEach { field ->
+                    SmartPlaylistSort.entries.forEach { option ->
                         FilterChip(
-                            selected = pendingField == field,
-                            onClick = {
-                                if (field.needsValue) {
-                                    pendingField = field
-                                    pendingValue = ""
-                                } else {
-                                    if (rules.none { it.field == field }) {
-                                        rules += SmartRule(field)
-                                    }
-                                    pendingField = null
-                                }
-                            },
-                            label = { Text(field.label, maxLines = 1) }
+                            selected = sortOrder == option,
+                            onClick = { sortOrder = option },
+                            label = { Text(option.label, maxLines = 1) },
+                            modifier = Modifier.testTag("smart_sort_${option.name.lowercase()}")
                         )
                     }
                 }
 
-                pendingField?.let { field ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = pendingValue,
-                            onValueChange = { pendingValue = it },
-                            label = { Text(field.label) },
-                            placeholder = { Text(field.placeholder) },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
+                // Track Limit Cap
+                Text(
+                    text = "TRACK LIMIT",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf(null to "All", 10 to "10", 25 to "25", 50 to "50", 100 to "100").forEach { (cap, label) ->
+                        FilterChip(
+                            selected = trackLimit == cap,
+                            onClick = { trackLimit = cap },
+                            label = { Text(label) },
+                            modifier = Modifier.testTag("smart_limit_${cap ?: "all"}")
                         )
-                        IconButton(
-                            onClick = {
-                                if (pendingValue.isNotBlank()) {
-                                    rules += SmartRule(field, pendingValue.trim())
-                                    pendingField = null
-                                    pendingValue = ""
-                                }
-                            }
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = "Add rule", tint = MaterialTheme.colorScheme.primary)
-                        }
                     }
                 }
             }
@@ -229,7 +400,13 @@ fun SmartPlaylistBuilderDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val encoded = SmartPlaylistEngine.encodeRules(rules.toList())
+                    val encoded = SmartPlaylistEngine.encodeConfig(
+                        SmartPlaylistConfig(
+                            rules = rules.toList(),
+                            sortOrder = sortOrder,
+                            trackLimit = trackLimit
+                        )
+                    )
                     onSave(name.trim().ifEmpty { "Smart List" }, encoded, matchAll)
                 },
                 enabled = rules.isNotEmpty(),

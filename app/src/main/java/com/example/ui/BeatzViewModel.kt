@@ -441,12 +441,21 @@ class BeatzViewModel(
                 if (!initialQueueLoaded && snap.isConnected && queues.isNotEmpty()) {
                     initialQueueLoaded = true
                     val target = queues.firstOrNull { it.queue.id == prefs.activeQueueId } ?: queues.first()
+                    val shouldAutoResume = prefs.autoResumeOnLaunch && target.tracks.isNotEmpty()
+                    val launchPos = if (shouldAutoResume && prefs.smartResumeRewindSec > 0 && target.queue.lastPositionMs > 0L) {
+                        (target.queue.lastPositionMs - prefs.smartResumeRewindSec * 1000L).coerceAtLeast(0L)
+                    } else {
+                        target.queue.lastPositionMs
+                    }
                     playbackController.setQueueItems(
                         tracks = target.tracks,
                         startIndex = target.queue.activeTrackIndex,
-                        startPositionMs = target.queue.lastPositionMs,
-                        autoPlay = false
+                        startPositionMs = launchPos,
+                        autoPlay = shouldAutoResume
                     )
+                    if (shouldAutoResume && launchPos < target.queue.lastPositionMs) {
+                        _messages.tryEmit("Resumed (-${prefs.smartResumeRewindSec}s)")
+                    }
                     playbackController.setShuffleEnabled(prefs.shuffleEnabled)
                     playbackController.setRepeatMode(prefs.repeatMode)
                     val q = target.queue
@@ -705,17 +714,27 @@ class BeatzViewModel(
                     loudnessMb = prefs.loudnessGainMb
                 )
             }
+            val wasPlaying = playbackController.snapshot.value.isPlaying
+            val shouldContinue = wasPlaying && prefs.keepPlayingOnQueueSwitch && target.tracks.isNotEmpty()
             playbackController.pause()
             _isMiniPlayerDismissed.value = false
             preferencesRepo.setActiveQueueId(targetQueueId)
 
             val freshQueue = repository.getQueueById(targetQueueId) ?: target.queue
+            val safeIdx = freshQueue.activeTrackIndex.coerceIn(0, (target.tracks.size - 1).coerceAtLeast(0))
+            val rawPos = if (target.tracks.isEmpty()) 0L else freshQueue.lastPositionMs.coerceAtLeast(0L)
+            val resumePos = if (shouldContinue && prefs.smartResumeRewindSec > 0 && rawPos > 0L) {
+                (rawPos - prefs.smartResumeRewindSec * 1000L).coerceAtLeast(0L)
+            } else {
+                rawPos
+            }
             playbackController.setQueueItems(
                 tracks = target.tracks,
-                startIndex = freshQueue.activeTrackIndex,
-                startPositionMs = freshQueue.lastPositionMs,
-                autoPlay = false
+                startIndex = safeIdx,
+                startPositionMs = resumePos,
+                autoPlay = shouldContinue
             )
+            lastPausedAtMs = 0L
 
             // Restore target queue's saved speed, pitch & EQ memory if present
             val nextSpeed = freshQueue.savedSpeed ?: prefs.playbackSpeed
@@ -943,18 +962,35 @@ class BeatzViewModel(
         maybeRequestNotifications()
         _isMiniPlayerDismissed.value = false
         val state = uiState.value
+        val prefs = state.preferences
         if (state.playback.currentMediaId == null && !state.activeQueue?.tracks.isNullOrEmpty()) {
             val q = state.activeQueue!!
-            playbackController.setQueueItems(q.tracks, q.queue.activeTrackIndex, q.queue.lastPositionMs, autoPlay = true)
+            val safePos = if (prefs.smartResumeRewindSec > 0 && q.queue.lastPositionMs > 0L) {
+                (q.queue.lastPositionMs - prefs.smartResumeRewindSec * 1000L).coerceAtLeast(0L)
+            } else {
+                q.queue.lastPositionMs
+            }
+            playbackController.setQueueItems(q.tracks, q.queue.activeTrackIndex, safePos, autoPlay = true)
+            if (safePos < q.queue.lastPositionMs) {
+                _messages.tryEmit("Resumed (-${prefs.smartResumeRewindSec}s)")
+            }
             return
         }
         if (state.playback.isPlaying) {
+            lastPausedAtMs = System.currentTimeMillis()
             saveActivePositionNow()
+            playbackController.togglePlayPause()
+        } else {
+            val rewound = applySmartResumeRewindIfNeeded(prefs)
+            playbackController.togglePlayPause()
+            if (rewound > 0) {
+                _messages.tryEmit("Resumed (-${rewound}s)")
+            }
         }
-        playbackController.togglePlayPause()
     }
 
     fun dismissMiniPlayer() {
+        lastPausedAtMs = System.currentTimeMillis()
         saveActivePositionNow()
         playbackController.pause()
         _isMiniPlayerDismissed.value = true
@@ -964,27 +1000,58 @@ class BeatzViewModel(
     fun resumeMiniPlayer() {
         _isMiniPlayerDismissed.value = false
         val state = uiState.value
+        val prefs = state.preferences
         if (state.playback.currentMediaId == null && !state.activeQueue?.tracks.isNullOrEmpty()) {
             val q = state.activeQueue!!
-            playbackController.setQueueItems(q.tracks, q.queue.activeTrackIndex, q.queue.lastPositionMs, autoPlay = true)
+            val safePos = if (prefs.smartResumeRewindSec > 0 && q.queue.lastPositionMs > 0L) {
+                (q.queue.lastPositionMs - prefs.smartResumeRewindSec * 1000L).coerceAtLeast(0L)
+            } else {
+                q.queue.lastPositionMs
+            }
+            playbackController.setQueueItems(q.tracks, q.queue.activeTrackIndex, safePos, autoPlay = true)
         } else if (!state.playback.isPlaying) {
+            val rewound = applySmartResumeRewindIfNeeded(prefs)
             playbackController.togglePlayPause()
+            if (rewound > 0) {
+                _messages.tryEmit("Resumed (-${rewound}s)")
+            }
         }
+    }
+
+    private fun applySmartResumeRewindIfNeeded(prefs: PlayerPreferences): Int {
+        val rewindSec = prefs.smartResumeRewindSec
+        if (rewindSec <= 0 || lastPausedAtMs <= 0L) {
+            lastPausedAtMs = 0L
+            return 0
+        }
+        val elapsedMs = System.currentTimeMillis() - lastPausedAtMs
+        lastPausedAtMs = 0L
+        val minPauseMs = prefs.smartResumeMinPauseSec * 1000L
+        val curPos = playbackController.currentPositionMs()
+        if (elapsedMs >= minPauseMs && curPos > 1_000L) {
+            val target = (curPos - rewindSec * 1000L).coerceAtLeast(0L)
+            playbackController.seekTo(target)
+            return rewindSec
+        }
+        return 0
     }
 
     fun skipNext() {
         _isMiniPlayerDismissed.value = false
+        lastPausedAtMs = 0L
         playbackController.skipNext()
         saveActivePositionNow()
     }
 
     fun skipPrevious() {
         _isMiniPlayerDismissed.value = false
+        lastPausedAtMs = 0L
         playbackController.skipPrevious()
         saveActivePositionNow()
     }
 
     fun seekTo(positionMs: Long) {
+        lastPausedAtMs = 0L
         playbackController.seekTo(positionMs)
         viewModelScope.launch {
             val activeId = uiState.value.activeQueueId
@@ -995,6 +1062,7 @@ class BeatzViewModel(
     }
 
     private var repeatOneRemaining: Int = 0
+    private var lastPausedAtMs: Long = 0L
 
     fun seekBackward10s() {
         val delta = uiState.value.preferences.skipIntervalSeconds.coerceIn(5, 60) * 1000L
@@ -1216,6 +1284,14 @@ class BeatzViewModel(
         viewModelScope.launch {
             repository.setTrackFavorite(track.id, next)
             _messages.tryEmit(if (next) "Added to Favorites" else "Removed from Favorites")
+        }
+    }
+
+    fun setTrackRating(trackId: Long, rating: Int) {
+        val clamped = rating.coerceIn(0, 5)
+        viewModelScope.launch {
+            repository.setTrackRating(trackId, clamped)
+            _messages.tryEmit(if (clamped == 0) "Rating cleared" else "Rated $clamped★")
         }
     }
 
@@ -2037,6 +2113,122 @@ class BeatzViewModel(
             startPositionMs = updated.queue.lastPositionMs,
             autoPlay = autoPlay
         )
+    }
+
+    // --- Ultra-Light Pro Pack Actions ---
+    fun removeSelectedTracksFromQueue(positions: Set<Int>) {
+        val activeId = uiState.value.activeQueueId
+        if (activeId <= 0L || positions.isEmpty()) return
+        viewModelScope.launch {
+            val wasPlaying = playbackController.snapshot.value.isPlaying
+            val snapId = repository.captureQueueSnapshot(activeId, "Removed ${positions.size} track(s)")
+            repository.removeTracksFromQueueAtIndices(activeId, positions)
+            val updated = repository.queuesWithTracks.first().firstOrNull { it.queue.id == activeId }
+            if (updated != null) {
+                playbackController.setQueueItems(
+                    updated.tracks,
+                    updated.queue.activeTrackIndex,
+                    updated.queue.lastPositionMs,
+                    autoPlay = wasPlaying && updated.tracks.isNotEmpty()
+                )
+            }
+            if (snapId != null) {
+                _lastSnapshotId.value = snapId
+                _undoNotice.tryEmit("Removed ${positions.size} track(s) from queue")
+            }
+        }
+    }
+
+    fun moveSelectedTracksInQueueToEdge(positions: Set<Int>, toTop: Boolean) {
+        val activeId = uiState.value.activeQueueId
+        if (activeId <= 0L || positions.isEmpty()) return
+        viewModelScope.launch {
+            val keepPos = playbackController.currentPositionMs()
+            val wasPlaying = playbackController.snapshot.value.isPlaying
+            val label = if (toTop) "Moved ${positions.size} to top" else "Moved ${positions.size} to bottom"
+            val snapId = repository.captureQueueSnapshot(activeId, label)
+            repository.moveTracksInQueueToEdge(activeId, positions, toTop)
+            val updated = repository.queuesWithTracks.first().firstOrNull { it.queue.id == activeId }
+            if (updated != null) {
+                playbackController.setQueueItems(
+                    updated.tracks,
+                    updated.queue.activeTrackIndex,
+                    keepPos,
+                    autoPlay = wasPlaying
+                )
+            }
+            if (snapId != null) {
+                _lastSnapshotId.value = snapId
+                _undoNotice.tryEmit(label)
+            }
+        }
+    }
+
+    fun setRatingForTracks(trackIds: List<Long>, rating: Int) {
+        if (trackIds.isEmpty()) return
+        viewModelScope.launch {
+            repository.setRatingForTracks(trackIds, rating)
+            val msg = if (rating == 0) "Cleared rating for ${trackIds.size} track(s)"
+            else "Rated ${trackIds.size} track(s) ${rating}★"
+            _messages.tryEmit(msg)
+        }
+    }
+
+    fun setSmartResumeRewindSec(seconds: Int) {
+        viewModelScope.launch { preferencesRepo.setSmartResumeRewindSec(seconds) }
+    }
+
+    fun setSmartResumeMinPauseSec(seconds: Int) {
+        viewModelScope.launch { preferencesRepo.setSmartResumeMinPauseSec(seconds) }
+    }
+
+    fun setAutoResumeOnLaunch(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepo.setAutoResumeOnLaunch(enabled) }
+    }
+
+    fun setKeepPlayingOnQueueSwitch(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepo.setKeepPlayingOnQueueSwitch(enabled) }
+    }
+
+    fun addRecentSearch(query: String) {
+        viewModelScope.launch { preferencesRepo.addRecentSearch(query) }
+    }
+
+    fun clearRecentSearches() {
+        viewModelScope.launch { preferencesRepo.clearRecentSearches() }
+    }
+
+    fun playTrackWithSeek(track: TrackEntity, seekMs: Long) {
+        val state = uiState.value
+        val active = state.activeQueue
+        viewModelScope.launch {
+            _isMiniPlayerDismissed.value = false
+            lastPausedAtMs = 0L
+            val existingIdx = active?.tracks?.indexOfFirst { it.id == track.id } ?: -1
+            if (active != null && existingIdx >= 0) {
+                repository.saveQueuePlaybackState(active.queue.id, existingIdx, seekMs)
+                if (playbackController.snapshot.value.currentMediaId == null) {
+                    playbackController.setQueueItems(active.tracks, existingIdx, seekMs, autoPlay = true)
+                } else {
+                    playbackController.playAtIndex(existingIdx, seekMs)
+                }
+            } else {
+                val targetList = listOf(track)
+                val activeId = state.activeQueueId
+                if (activeId > 0L) {
+                    repository.addTracksToQueue(activeId, listOf(track.id), insertNext = false)
+                    val refreshed = repository.queuesWithTracks.first().firstOrNull { it.queue.id == activeId }
+                    if (refreshed != null) {
+                        val idx = refreshed.tracks.indexOfLast { it.id == track.id }.coerceAtLeast(0)
+                        repository.saveQueuePlaybackState(activeId, idx, seekMs)
+                        playbackController.setQueueItems(refreshed.tracks, idx, seekMs, autoPlay = true)
+                    } else {
+                        playbackController.setQueueItems(targetList, 0, seekMs, autoPlay = true)
+                    }
+                }
+            }
+            _selectedTab.value = BeatzTab.NOW_PLAYING
+        }
     }
 
     private fun maybeRequestNotifications() {

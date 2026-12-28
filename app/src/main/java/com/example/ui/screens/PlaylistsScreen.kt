@@ -678,8 +678,16 @@ fun PlaylistsScreen(
 
                 items(smartPlaylists, key = { "rule_${it.id}" }) { sp ->
                     var spMenu by remember { mutableStateOf(false) }
+                    val config = remember(sp.rulesJson) {
+                        SmartPlaylistEngine.decodeConfig(sp.rulesJson)
+                    }
                     val matchCount = remember(sp, allLibraryTracks, lyricsTrackIds) {
                         SmartPlaylistEngine.evaluate(sp, allLibraryTracks, lyricsTrackIds).size
+                    }
+                    val meta = config.metaSummary()
+                    val subtitleText = buildString {
+                        append("$matchCount match(es) • ${if (sp.matchAll) "Match all" else "Match any"}")
+                        if (meta.isNotEmpty()) append(" • $meta")
                     }
                     Box(
                         modifier = Modifier
@@ -705,9 +713,11 @@ fun PlaylistsScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(sp.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    text = "$matchCount match(es) • ${if (sp.matchAll) "Match all" else "Match any"}",
+                                    text = subtitleText,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             Box {

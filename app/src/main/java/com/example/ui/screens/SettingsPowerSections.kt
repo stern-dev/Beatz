@@ -67,6 +67,8 @@ import com.example.ui.theme.glassPanel
 private val FADE_OPTIONS_MS = listOf(0, 200, 400, 700, 1000)
 private val MIN_DURATION_OPTIONS_SEC = listOf(0, 15, 30, 60, 120)
 private val SKIP_INTERVAL_OPTIONS_SEC = listOf(5, 10, 15, 30)
+private val SMART_REWIND_OPTIONS_SEC = listOf(0, 2, 3, 5, 10)
+private val SMART_MIN_PAUSE_OPTIONS_SEC = listOf(15, 30, 60, 300)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -86,7 +88,11 @@ fun SettingsPowerSections(
     onSetNotificationCustomActions: (String) -> Unit,
     onSetWidgetConfig: (String, Boolean) -> Unit,
     onSetSkipIntervalSec: (Int) -> Unit = {},
-    onToggleCompactListMode: () -> Unit = {}
+    onToggleCompactListMode: () -> Unit = {},
+    onSetSmartResumeRewindSec: (Int) -> Unit = {},
+    onSetSmartResumeMinPauseSec: (Int) -> Unit = {},
+    onSetAutoResumeOnLaunch: (Boolean) -> Unit = {},
+    onSetKeepPlayingOnQueueSwitch: (Boolean) -> Unit = {}
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         // 1. Playback Precision & Headset Multi-Click
@@ -113,6 +119,87 @@ fun SettingsPowerSections(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+
+                    HorizontalDivider(color = glassDividerColor())
+
+                    Text("Smart Resume Rewind", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = "Automatically jump back a few seconds after a pause so you never lose context.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(SMART_REWIND_OPTIONS_SEC) { sec ->
+                            FilterChip(
+                                selected = prefs.smartResumeRewindSec == sec,
+                                onClick = { onSetSmartResumeRewindSec(sec) },
+                                label = { Text(if (sec == 0) "Off" else "-${sec}s") },
+                                modifier = Modifier.testTag("settings_smart_rewind_${sec}")
+                            )
+                        }
+                    }
+                    if (prefs.smartResumeRewindSec > 0) {
+                        Text(
+                            text = "Trigger after paused for at least:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(SMART_MIN_PAUSE_OPTIONS_SEC) { sec ->
+                                val lbl = when (sec) {
+                                    60 -> "1m"
+                                    300 -> "5m"
+                                    else -> "${sec}s"
+                                }
+                                FilterChip(
+                                    selected = prefs.smartResumeMinPauseSec == sec,
+                                    onClick = { onSetSmartResumeMinPauseSec(sec) },
+                                    label = { Text(lbl) },
+                                    modifier = Modifier.testTag("settings_smart_min_pause_${sec}")
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("Auto-Resume on App Launch", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "Start active queue from its saved position when opened",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = prefs.autoResumeOnLaunch,
+                            onCheckedChange = onSetAutoResumeOnLaunch,
+                            modifier = Modifier.testTag("settings_auto_resume_launch_switch")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("Keep Playing on Queue Switch", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "Resume the next queue immediately if music is already playing",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = prefs.keepPlayingOnQueueSwitch,
+                            onCheckedChange = onSetKeepPlayingOnQueueSwitch,
+                            modifier = Modifier.testTag("settings_keep_playing_queue_switch")
+                        )
+                    }
 
                     HorizontalDivider(color = glassDividerColor())
 

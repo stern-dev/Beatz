@@ -65,7 +65,13 @@ data class PlayerPreferences(
     val audioBalance: Float = 0f,
     val monoAudioEnabled: Boolean = false,
     val sleepFadeOutEnabled: Boolean = true,
-    val repeatOneTargetCount: Int = 0
+    val repeatOneTargetCount: Int = 0,
+    // Ultra-Light Pro Pack preferences
+    val smartResumeRewindSec: Int = 0,
+    val smartResumeMinPauseSec: Int = 30,
+    val autoResumeOnLaunch: Boolean = false,
+    val keepPlayingOnQueueSwitch: Boolean = false,
+    val recentSearchesCsv: String = ""
 )
 
 class PlayerPreferencesRepository(private val context: Context) {
@@ -116,6 +122,11 @@ class PlayerPreferencesRepository(private val context: Context) {
         val MONO_AUDIO_ENABLED = booleanPreferencesKey("mono_audio_enabled")
         val SLEEP_FADE_OUT_ENABLED = booleanPreferencesKey("sleep_fade_out_enabled")
         val REPEAT_ONE_TARGET_COUNT = intPreferencesKey("repeat_one_target_count")
+        val SMART_RESUME_REWIND_SEC = intPreferencesKey("smart_resume_rewind_sec")
+        val SMART_RESUME_MIN_PAUSE_SEC = intPreferencesKey("smart_resume_min_pause_sec")
+        val AUTO_RESUME_ON_LAUNCH = booleanPreferencesKey("auto_resume_on_launch")
+        val KEEP_PLAYING_ON_QUEUE_SWITCH = booleanPreferencesKey("keep_playing_on_queue_switch")
+        val RECENT_SEARCHES_CSV = stringPreferencesKey("recent_searches_csv")
     }
 
     val preferencesFlow: Flow<PlayerPreferences> = context.beatzDataStore.data.map { prefs ->
@@ -173,7 +184,12 @@ class PlayerPreferencesRepository(private val context: Context) {
             audioBalance = (prefs[Keys.AUDIO_BALANCE] ?: 0f).coerceIn(-1f, 1f),
             monoAudioEnabled = prefs[Keys.MONO_AUDIO_ENABLED] ?: false,
             sleepFadeOutEnabled = prefs[Keys.SLEEP_FADE_OUT_ENABLED] ?: true,
-            repeatOneTargetCount = (prefs[Keys.REPEAT_ONE_TARGET_COUNT] ?: 0).coerceIn(0, 20)
+            repeatOneTargetCount = (prefs[Keys.REPEAT_ONE_TARGET_COUNT] ?: 0).coerceIn(0, 20),
+            smartResumeRewindSec = (prefs[Keys.SMART_RESUME_REWIND_SEC] ?: 0).coerceIn(0, 15),
+            smartResumeMinPauseSec = (prefs[Keys.SMART_RESUME_MIN_PAUSE_SEC] ?: 30).coerceIn(5, 600),
+            autoResumeOnLaunch = prefs[Keys.AUTO_RESUME_ON_LAUNCH] ?: false,
+            keepPlayingOnQueueSwitch = prefs[Keys.KEEP_PLAYING_ON_QUEUE_SWITCH] ?: false,
+            recentSearchesCsv = prefs[Keys.RECENT_SEARCHES_CSV] ?: ""
         )
     }
 
@@ -366,5 +382,37 @@ class PlayerPreferencesRepository(private val context: Context) {
 
     suspend fun setRepeatOneTargetCount(count: Int) {
         context.beatzDataStore.edit { it[Keys.REPEAT_ONE_TARGET_COUNT] = count.coerceIn(0, 20) }
+    }
+
+    suspend fun setSmartResumeRewindSec(seconds: Int) {
+        context.beatzDataStore.edit { it[Keys.SMART_RESUME_REWIND_SEC] = seconds.coerceIn(0, 15) }
+    }
+
+    suspend fun setSmartResumeMinPauseSec(seconds: Int) {
+        context.beatzDataStore.edit { it[Keys.SMART_RESUME_MIN_PAUSE_SEC] = seconds.coerceIn(5, 600) }
+    }
+
+    suspend fun setAutoResumeOnLaunch(enabled: Boolean) {
+        context.beatzDataStore.edit { it[Keys.AUTO_RESUME_ON_LAUNCH] = enabled }
+    }
+
+    suspend fun setKeepPlayingOnQueueSwitch(enabled: Boolean) {
+        context.beatzDataStore.edit { it[Keys.KEEP_PLAYING_ON_QUEUE_SWITCH] = enabled }
+    }
+
+    suspend fun addRecentSearch(query: String) {
+        val clean = query.trim().replace("|", " ")
+        if (clean.length < 2) return
+        context.beatzDataStore.edit { prefs ->
+            val existing = (prefs[Keys.RECENT_SEARCHES_CSV] ?: "")
+                .split("|")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && !it.equals(clean, ignoreCase = true) }
+            prefs[Keys.RECENT_SEARCHES_CSV] = (listOf(clean) + existing).take(6).joinToString("|")
+        }
+    }
+
+    suspend fun clearRecentSearches() {
+        context.beatzDataStore.edit { it[Keys.RECENT_SEARCHES_CSV] = "" }
     }
 }

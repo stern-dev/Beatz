@@ -79,4 +79,53 @@ object LrcParser {
         val seconds = totalSeconds % 60L
         return String.format(Locale.US, "%d:%02d", minutes, seconds)
     }
+
+    fun toSyncDrafts(rawLrc: String): List<LrcSyncLine> {
+        if (rawLrc.isBlank()) return emptyList()
+        val drafts = mutableListOf<LrcSyncLine>()
+        rawLrc.lineSequence().forEach { line ->
+            val trimmed = line.trim()
+            if (trimmed.isEmpty()) return@forEach
+            val firstMatch = lineTimestampRegex.find(trimmed)
+            if (firstMatch != null) {
+                val content = trimmed.replace(lineTimestampRegex, "").trim()
+                if (content.isEmpty()) return@forEach
+                val min = firstMatch.groupValues[1].toLongOrNull() ?: 0L
+                val sec = firstMatch.groupValues[2].toLongOrNull() ?: 0L
+                val fracStr = firstMatch.groupValues[3]
+                val ms = when (fracStr.length) {
+                    0 -> 0L
+                    1 -> (fracStr.toLongOrNull() ?: 0L) * 100L
+                    2 -> (fracStr.toLongOrNull() ?: 0L) * 10L
+                    else -> fracStr.take(3).toLongOrNull() ?: 0L
+                }
+                drafts.add(LrcSyncLine(text = content, timestampMs = (min * 60_000L) + (sec * 1_000L) + ms))
+            } else if (!trimmed.startsWith("[")) {
+                drafts.add(LrcSyncLine(text = trimmed, timestampMs = null))
+            }
+        }
+        return drafts
+    }
+
+    fun serializeSyncDrafts(drafts: List<LrcSyncLine>): String {
+        val stamped = drafts.filter { it.timestampMs != null }.sortedBy { it.timestampMs }
+        val unstamped = drafts.filter { it.timestampMs == null }
+        return buildString {
+            stamped.forEachIndexed { idx, line ->
+                if (idx > 0) append('\n')
+                append(formatTag(line.timestampMs!!))
+                append(' ')
+                append(line.text.trim())
+            }
+            unstamped.forEach { line ->
+                if (isNotEmpty()) append('\n')
+                append(line.text.trim())
+            }
+        }
+    }
 }
+
+data class LrcSyncLine(
+    val text: String,
+    val timestampMs: Long? = null
+)

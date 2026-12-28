@@ -46,6 +46,9 @@ interface BeatzDao {
     @Query("UPDATE tracks SET isFavorite = :isFavorite WHERE id = :trackId")
     suspend fun setTrackFavorite(trackId: Long, isFavorite: Boolean)
 
+    @Query("UPDATE tracks SET rating = :rating WHERE id = :trackId")
+    suspend fun setTrackRating(trackId: Long, rating: Int)
+
     @Query("UPDATE tracks SET playCount = playCount + 1, lastPlayedAt = :timestamp WHERE id = :trackId")
     suspend fun recordTrackPlay(trackId: Long, timestamp: Long)
 

@@ -192,6 +192,24 @@ fun TrackRow(
                             .testTag("favorite_badge_${track.id}")
                     )
                 }
+                if (track.rating in 1..5) {
+                    Box(
+                        modifier = Modifier
+                            .background(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(4.dp)
+                            )
+                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                            .testTag("rating_badge_${track.id}")
+                    ) {
+                        Text(
+                            text = "★${track.rating}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1
+                        )
+                    }
+                }
                 if (hasSyncedLyrics) {
                     Box(
                         modifier = Modifier

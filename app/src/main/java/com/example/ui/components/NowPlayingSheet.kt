@@ -181,7 +181,8 @@ fun NowPlayingTabContent(
     onJumpToArtist: (String) -> Unit = {},
     onJumpToFolder: (String) -> Unit = {},
     onOpenFileInfo: () -> Unit = {},
-    onSetRepeatOneCount: (Int) -> Unit = {}
+    onSetRepeatOneCount: (Int) -> Unit = {},
+    onRateTrack: (Int) -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Player, 1 = Lyrics
     var showUpNextSheet by remember { mutableStateOf(false) }
@@ -352,6 +353,39 @@ fun NowPlayingTabContent(
                                     onOpenFileInfo()
                                 }
                             )
+                            HorizontalDivider(color = glassDividerColor())
+                            Text(
+                                text = if (track.rating > 0) "RATE TRACK (${track.rating}★)" else "RATE TRACK",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 2.dp)
+                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(0.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                (1..5).forEach { star ->
+                                    IconButton(
+                                        onClick = {
+                                            val next = if (track.rating == star) 0 else star
+                                            onRateTrack(next)
+                                            headerMenuExpanded = false
+                                        },
+                                        modifier = Modifier.testTag("now_playing_rate_star_$star")
+                                    ) {
+                                        Text(
+                                            text = if (star <= track.rating) "★" else "☆",
+                                            style = MaterialTheme.typography.titleLarge,
+                                            color = if (star <= track.rating) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                        )
+                                    }
+                                }
+                            }
                             HorizontalDivider(color = glassDividerColor())
                             listOf(0 to "Repeat One: Continuous", 2 to "Repeat One: 2×", 3 to "Repeat One: 3×", 5 to "Repeat One: 5×").forEach { (count, label) ->
                                 DropdownMenuItem(

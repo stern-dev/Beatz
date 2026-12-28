@@ -183,6 +183,52 @@ class BeatzRepository(private val dao: BeatzDao) {
         dao.updateQueuePlaybackState(queueId, 0, 0L)
     }
 
+    suspend fun removeTracksFromQueueAtIndices(queueId: Long, positions: Set<Int>) {
+        if (positions.isEmpty()) return
+        val current = dao.getQueueTrackIds(queueId)
+        if (current.isEmpty()) return
+        val queue = dao.getQueueById(queueId)
+        val oldActiveIndex = (queue?.activeTrackIndex ?: 0).coerceIn(0, current.lastIndex)
+        val activeTrackRemoved = oldActiveIndex in positions
+        val remaining = current.filterIndexed { idx, _ -> idx !in positions }
+        val newActiveIndex = when {
+            remaining.isEmpty() -> 0
+            activeTrackRemoved -> {
+                val removedBefore = positions.count { it < oldActiveIndex }
+                (oldActiveIndex - removedBefore).coerceIn(0, remaining.lastIndex)
+            }
+            else -> {
+                val removedBefore = positions.count { it < oldActiveIndex }
+                (oldActiveIndex - removedBefore).coerceIn(0, remaining.lastIndex)
+            }
+        }
+        val newPos = if (activeTrackRemoved) 0L else (queue?.lastPositionMs ?: 0L)
+        dao.replaceQueueTracks(queueId, remaining)
+        dao.updateQueuePlaybackState(queueId, newActiveIndex, newPos)
+    }
+
+    suspend fun moveTracksInQueueToEdge(queueId: Long, positions: Set<Int>, toTop: Boolean) {
+        if (positions.isEmpty()) return
+        val current = dao.getQueueTrackIds(queueId)
+        if (current.size <= 1) return
+        val queue = dao.getQueueById(queueId)
+        val oldActiveIndex = (queue?.activeTrackIndex ?: 0).coerceIn(0, current.lastIndex)
+
+        val indexed = current.mapIndexed { idx, id -> idx to id }
+        val selected = indexed.filter { it.first in positions }
+        val unselected = indexed.filter { it.first !in positions }
+        val reordered = if (toTop) selected + unselected else unselected + selected
+
+        val newActiveIndex = reordered.indexOfFirst { it.first == oldActiveIndex }.coerceAtLeast(0)
+        dao.replaceQueueTracks(queueId, reordered.map { it.second })
+        dao.updateQueuePlaybackState(queueId, newActiveIndex, queue?.lastPositionMs ?: 0L)
+    }
+
+    suspend fun setRatingForTracks(trackIds: List<Long>, rating: Int) {
+        val safe = rating.coerceIn(0, 5)
+        trackIds.distinct().forEach { id -> dao.setTrackRating(id, safe) }
+    }
+
     suspend fun upsertImportedTrack(track: TrackEntity, rawLrc: String? = null): Long {
         val insertedId = dao.insertTrack(track)
         val trackId = if (insertedId != -1L) {
@@ -250,6 +296,10 @@ class BeatzRepository(private val dao: BeatzDao) {
 
     suspend fun setTrackFavorite(trackId: Long, isFavorite: Boolean) {
         dao.setTrackFavorite(trackId = trackId, isFavorite = isFavorite)
+    }
+
+    suspend fun setTrackRating(trackId: Long, rating: Int) {
+        dao.setTrackRating(trackId = trackId, rating = rating.coerceIn(0, 5))
     }
 
     suspend fun recordTrackPlay(trackId: Long) {
@@ -554,6 +604,7 @@ class BeatzRepository(private val dao: BeatzDao) {
                 savedPositionMs = rec.savedPositionMs,
                 rememberOverride = rec.rememberPositionOverride
             )
+            dao.setTrackRating(trackId = id, rating = rec.rating.coerceIn(0, 5))
             restoredTracks++
         }
 
