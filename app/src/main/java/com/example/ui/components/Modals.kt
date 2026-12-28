@@ -26,6 +26,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
@@ -88,6 +91,13 @@ import com.example.ui.theme.glassPanel
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
+import com.example.data.power.AudioInfoInspector
+import com.example.data.power.AudioTechnicalInfo
+import java.text.DateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -105,7 +115,11 @@ fun EqualizerDialog(
     onBassBoostChange: (Int) -> Unit,
     onVirtualizerChange: (Int) -> Unit,
     onLoudnessChange: (Int) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    preampDb: Float = 0f,
+    audioBalance: Float = 0f,
+    monoAudioEnabled: Boolean = false,
+    onAudioPrecisionChange: (preampDb: Float, balance: Float, mono: Boolean) -> Unit = { _, _, _ -> }
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -303,6 +317,123 @@ fun EqualizerDialog(
                         modifier = Modifier.testTag("eq_loudness_slider")
                     )
                 }
+
+                HorizontalDivider(color = glassDividerColor())
+
+                Text(
+                    text = "Precision Output (Always Active)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+
+                // Preamp Gain (-12..+12 dB)
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Preamp Gain",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = String.format(Locale.US, "%+.1f dB", preampDb),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (kotlin.math.abs(preampDb) > 0.05f) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (kotlin.math.abs(preampDb) > 0.05f) {
+                                TextButton(onClick = { onAudioPrecisionChange(0f, audioBalance, monoAudioEnabled) }) {
+                                    Text("Reset", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+                    Slider(
+                        value = preampDb,
+                        onValueChange = { onAudioPrecisionChange(it, audioBalance, monoAudioEnabled) },
+                        valueRange = -12f..12f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                            inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier.testTag("eq_preamp_slider")
+                    )
+                }
+
+                // L/R Stereo Balance
+                val balanceLabel = when {
+                    audioBalance < -0.05f -> "L ${(audioBalance * -100f).roundToInt()}%"
+                    audioBalance > 0.05f -> "R ${(audioBalance * 100f).roundToInt()}%"
+                    else -> "Center"
+                }
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "L / R Balance",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = balanceLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (kotlin.math.abs(audioBalance) > 0.05f) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (kotlin.math.abs(audioBalance) > 0.05f) {
+                                TextButton(onClick = { onAudioPrecisionChange(preampDb, 0f, monoAudioEnabled) }) {
+                                    Text("Center", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+                    Slider(
+                        value = audioBalance,
+                        onValueChange = {
+                            val snapped = if (kotlin.math.abs(it) < 0.05f) 0f else it
+                            onAudioPrecisionChange(preampDb, snapped, monoAudioEnabled)
+                        },
+                        valueRange = -1f..1f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                            inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier.testTag("eq_balance_slider")
+                    )
+                }
+
+                // Stereo-to-Mono Toggle
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Mono Audio",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Sum left & right channels equally",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = monoAudioEnabled,
+                        onCheckedChange = { onAudioPrecisionChange(preampDb, audioBalance, it) },
+                        modifier = Modifier.testTag("eq_mono_switch")
+                    )
+                }
             }
         },
         confirmButton = {
@@ -408,13 +539,16 @@ private fun InteractiveEqCurve(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SleepTimerDialog(
     state: SleepTimerState,
     onSelectMinutes: (Int) -> Unit,
     onSelectEndOfTrack: () -> Unit,
     onCancel: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onSelectTracks: (Int) -> Unit = {},
+    onToggleFadeOut: () -> Unit = {}
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -427,12 +561,15 @@ fun SleepTimerDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 if (state.isActive) {
-                    val statusText = if (state.stopAfterCurrentTrack) {
-                        "Will pause when the current song finishes"
-                    } else {
-                        "Remaining: ${LrcParser.formatDuration(state.remainingSeconds * 1000L)}"
+                    val statusText = when {
+                        state.stopAfterCurrentTrack -> "Will pause when the current song finishes"
+                        state.remainingTracks > 0 -> "Will pause after ${state.remainingTracks} track(s)"
+                        else -> "Remaining: ${LrcParser.formatDuration(state.remainingSeconds * 1000L)}"
                     }
                     Surface(
                         color = MaterialTheme.colorScheme.primaryContainer,
@@ -495,6 +632,52 @@ fun SleepTimerDialog(
                         }
                     }
                 }
+
+                HorizontalDivider(color = glassDividerColor())
+
+                Text(
+                    text = "Pause after N tracks",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf(2, 3, 5, 10, 15, 20).forEach { count ->
+                        FilterChip(
+                            selected = state.remainingTracks == count,
+                            onClick = {
+                                onSelectTracks(count)
+                                onDismiss()
+                            },
+                            label = { Text("$count") },
+                            modifier = Modifier.testTag("sleep_tracks_chip_$count")
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = glassDividerColor())
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Gentle fade-out", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Softly lower volume in the last 8 seconds",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = state.fadeOutEnabled,
+                        onCheckedChange = { onToggleFadeOut() },
+                        modifier = Modifier.testTag("sleep_fade_out_switch")
+                    )
+                }
             }
         },
         dismissButton = {
@@ -519,12 +702,25 @@ fun SleepTimerDialog(
 fun EditInfoDialog(
     track: TrackEntity,
     onSave: (title: String?, artist: String?, album: String?) -> Unit,
+    onSaveExtended: ((title: String?, artist: String?, album: String?, genre: String?, year: Int?, trackNumber: Int?, albumArtist: String?) -> Unit)? = null,
     onPickCoverArt: (Uri) -> Unit,
     onDismiss: () -> Unit
 ) {
     var title by remember(track.id) { mutableStateOf(track.displayTitle) }
     var artist by remember(track.id) { mutableStateOf(track.displayArtist) }
     var album by remember(track.id) { mutableStateOf(track.displayAlbum) }
+    var showMoreTags by remember(track.id) {
+        mutableStateOf(
+            track.displayGenre.isNotBlank() ||
+                track.displayYear != null ||
+                track.displayTrackNumber != null ||
+                track.displayAlbumArtist.isNotBlank()
+        )
+    }
+    var genre by remember(track.id) { mutableStateOf(track.displayGenre) }
+    var yearText by remember(track.id) { mutableStateOf(track.displayYear?.toString().orEmpty()) }
+    var trackNumText by remember(track.id) { mutableStateOf(track.displayTrackNumber?.toString().orEmpty()) }
+    var albumArtist by remember(track.id) { mutableStateOf(track.displayAlbumArtist) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -537,7 +733,10 @@ fun EditInfoDialog(
         containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainer),
         title = { Text("Edit Track Info", style = MaterialTheme.typography.titleLarge) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -566,7 +765,7 @@ fun EditInfoDialog(
                 }
 
                 Text(
-                    text = "Changes are saved locally in Beatz without modifying the original audio file.",
+                    text = "Saved locally in Beatz without modifying the original audio file.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -597,12 +796,64 @@ fun EditInfoDialog(
                         .fillMaxWidth()
                         .testTag("edit_info_album_input")
                 )
+
+                TextButton(
+                    onClick = { showMoreTags = !showMoreTags },
+                    modifier = Modifier.testTag("edit_info_more_tags_toggle")
+                ) {
+                    Text(if (showMoreTags) "Hide More Tags" else "More Tags (Genre, Year, Track #, Album Artist)")
+                }
+
+                if (showMoreTags) {
+                    OutlinedTextField(
+                        value = genre,
+                        onValueChange = { genre = it },
+                        label = { Text("Genre") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("edit_info_genre_input")
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = yearText,
+                            onValueChange = { yearText = it.filter { ch -> ch.isDigit() }.take(4) },
+                            label = { Text("Year") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("edit_info_year_input")
+                        )
+                        OutlinedTextField(
+                            value = trackNumText,
+                            onValueChange = { trackNumText = it.filter { ch -> ch.isDigit() }.take(3) },
+                            label = { Text("Track #") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("edit_info_tracknum_input")
+                        )
+                    }
+                    OutlinedTextField(
+                        value = albumArtist,
+                        onValueChange = { albumArtist = it },
+                        label = { Text("Album Artist") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("edit_info_album_artist_input")
+                    )
+                }
             }
         },
         dismissButton = {
             Row {
                 TextButton(onClick = {
-                    onSave(null, null, null)
+                    if (onSaveExtended != null) {
+                        onSaveExtended(null, null, null, null, null, null, null)
+                    } else {
+                        onSave(null, null, null)
+                    }
                     onDismiss()
                 }) {
                     Text("Reset", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -615,7 +866,19 @@ fun EditInfoDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    onSave(title, artist, album)
+                    if (onSaveExtended != null) {
+                        onSaveExtended(
+                            title,
+                            artist,
+                            album,
+                            genre.trim().ifEmpty { null },
+                            yearText.toIntOrNull(),
+                            trackNumText.toIntOrNull(),
+                            albumArtist.trim().ifEmpty { null }
+                        )
+                    } else {
+                        onSave(title, artist, album)
+                    }
                     onDismiss()
                 },
                 colors = ButtonDefaults.buttonColors(
@@ -1009,11 +1272,16 @@ fun BookmarksDialog(
 fun BatchEditTagsDialog(
     trackCount: Int,
     onSave: (artist: String?, album: String?) -> Unit,
+    onSaveExtended: ((artist: String?, album: String?, genre: String?, year: Int?, albumArtist: String?) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     var artist by remember { mutableStateOf("") }
     var album by remember { mutableStateOf("") }
-    val hasChanges = artist.trim().isNotEmpty() || album.trim().isNotEmpty()
+    var genre by remember { mutableStateOf("") }
+    var yearText by remember { mutableStateOf("") }
+    var albumArtist by remember { mutableStateOf("") }
+    val hasChanges = artist.trim().isNotEmpty() || album.trim().isNotEmpty() ||
+        genre.trim().isNotEmpty() || yearText.toIntOrNull() != null || albumArtist.trim().isNotEmpty()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1026,9 +1294,12 @@ fun BatchEditTagsDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
-                    text = "Update artist or album for all $trackCount selected track(s). Leave a field blank to keep existing values.",
+                    text = "Update tags for all $trackCount selected track(s). Leave a field blank to keep existing values.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1050,6 +1321,29 @@ fun BatchEditTagsDialog(
                         .fillMaxWidth()
                         .testTag("batch_edit_album_input")
                 )
+                OutlinedTextField(
+                    value = genre,
+                    onValueChange = { genre = it },
+                    label = { Text("Genre (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = yearText,
+                        onValueChange = { yearText = it.filter { ch -> ch.isDigit() }.take(4) },
+                        label = { Text("Year") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = albumArtist,
+                        onValueChange = { albumArtist = it },
+                        label = { Text("Album Artist") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.6f)
+                    )
+                }
             }
         },
         dismissButton = {
@@ -1058,7 +1352,17 @@ fun BatchEditTagsDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    onSave(artist.trim().ifEmpty { null }, album.trim().ifEmpty { null })
+                    if (onSaveExtended != null) {
+                        onSaveExtended(
+                            artist.trim().ifEmpty { null },
+                            album.trim().ifEmpty { null },
+                            genre.trim().ifEmpty { null },
+                            yearText.toIntOrNull(),
+                            albumArtist.trim().ifEmpty { null }
+                        )
+                    } else {
+                        onSave(artist.trim().ifEmpty { null }, album.trim().ifEmpty { null })
+                    }
                     onDismiss()
                 },
                 enabled = hasChanges,
@@ -1255,4 +1559,138 @@ fun ShareLyricQuoteDialog(
             }
         }
     )
+}
+
+@Composable
+fun AudioDetailsDialog(
+    track: TrackEntity,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var techInfo by remember(track.id) { mutableStateOf<AudioTechnicalInfo?>(null) }
+
+    LaunchedEffect(track.id, track.contentUri) {
+        techInfo = AudioInfoInspector.inspect(context, track)
+    }
+
+    val lastPlayedText = remember(track.lastPlayedAt) {
+        if (track.lastPlayedAt > 0L) {
+            DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+                .format(Date(track.lastPlayedAt))
+        } else {
+            "Never"
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainer),
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("File & Audio Info", style = MaterialTheme.typography.titleLarge)
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    ArtworkImage(
+                        artworkUri = track.artworkUri,
+                        initials = track.initials,
+                        contentDescription = "",
+                        size = 48.dp,
+                        cornerRadius = 10.dp
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = track.displayTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${track.displayArtist} • ${track.displayAlbum}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = glassDividerColor())
+
+                val info = techInfo
+                if (info == null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Inspecting audio header…", style = MaterialTheme.typography.bodySmall)
+                    }
+                } else {
+                    InfoDetailRow("Format", info.formatLabel)
+                    InfoDetailRow("Bitrate", info.bitrateLabel)
+                    InfoDetailRow("Sample Rate", info.sampleRateLabel)
+                    InfoDetailRow("Channels", info.channelsLabel)
+                    InfoDetailRow("File Size", info.fileSizeLabel)
+                    InfoDetailRow("Location", info.locationLabel)
+                }
+
+                HorizontalDivider(color = glassDividerColor())
+
+                InfoDetailRow("Duration", LrcParser.formatDuration(track.durationMs))
+                if (track.displayGenre.isNotBlank()) InfoDetailRow("Genre", track.displayGenre)
+                track.displayYear?.let { InfoDetailRow("Year", it.toString()) }
+                track.displayTrackNumber?.let { InfoDetailRow("Track #", it.toString()) }
+                InfoDetailRow("Play Count", "${track.playCount}")
+                InfoDetailRow("Last Played", lastPlayedText)
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("audio_info_close_button")
+            ) {
+                Text("Close")
+            }
+        }
+    )
+}
+
+@Composable
+private fun InfoDetailRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(96.dp)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
+    }
 }

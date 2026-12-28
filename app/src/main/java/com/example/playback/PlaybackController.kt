@@ -54,6 +54,7 @@ class PlaybackController(private val context: Context) {
     val snapshot: StateFlow<PlaybackSnapshot> = _snapshot.asStateFlow()
 
     var onTrackTransition: ((previousIndex: Int, newIndex: Int, trackEndedNaturally: Boolean) -> Unit)? = null
+    var onRepeatOneCycle: (() -> Unit)? = null
     var onTrackPlayed: ((trackId: Long) -> Unit)? = null
     var onPeriodicPositionSave: ((index: Int, positionMs: Long) -> Unit)? = null
     private var pendingStopAfterTrack = false
@@ -63,6 +64,7 @@ class PlaybackController(private val context: Context) {
     private var currentCrossfadeMs = 0L
     private var currentPitch = 1.0f
     private var currentSpeed = 1.0f
+    private var currentFadeMs = 0
 
     fun connect() {
         if (controllerFuture != null) return
@@ -118,19 +120,41 @@ class PlaybackController(private val context: Context) {
     fun togglePlayPause() {
         val controller = mediaController ?: return
         if (controller.isPlaying) {
-            controller.pause()
+            if (currentFadeMs > 0) {
+                controller.sendCustomCommand(
+                    SessionCommand(BeatzPlaybackService.ACTION_PAUSE_WITH_FADE, Bundle.EMPTY),
+                    Bundle.EMPTY
+                )
+            } else {
+                controller.pause()
+            }
         } else {
             if (controller.playbackState == Player.STATE_ENDED) {
                 controller.seekTo(0, 0L)
             }
-            controller.play()
+            if (currentFadeMs > 0) {
+                controller.sendCustomCommand(
+                    SessionCommand(BeatzPlaybackService.ACTION_PLAY_WITH_FADE, Bundle.EMPTY),
+                    Bundle.EMPTY
+                )
+            } else {
+                controller.play()
+            }
         }
         syncSnapshotFrom(controller)
     }
 
     fun pause() {
-        mediaController?.pause()
-        mediaController?.let { syncSnapshotFrom(it) }
+        val controller = mediaController ?: return
+        if (currentFadeMs > 0 && controller.isPlaying) {
+            controller.sendCustomCommand(
+                SessionCommand(BeatzPlaybackService.ACTION_PAUSE_WITH_FADE, Bundle.EMPTY),
+                Bundle.EMPTY
+            )
+        } else {
+            controller.pause()
+        }
+        syncSnapshotFrom(controller)
     }
 
     fun playAtIndex(index: Int, positionMs: Long = 0L) {
@@ -178,6 +202,23 @@ class PlaybackController(private val context: Context) {
                 "Loop cleared"
             }
         }
+    }
+
+    fun nudgeLoopStart(deltaMs: Long) {
+        val snap = _snapshot.value
+        val curA = snap.loopStartMs ?: return
+        val maxA = (snap.loopEndMs?.minus(1_000L) ?: snap.durationMs).coerceAtLeast(0L)
+        val nextA = (curA + deltaMs).coerceIn(0L, maxA)
+        _snapshot.update { it.copy(loopStartMs = nextA) }
+    }
+
+    fun nudgeLoopEnd(deltaMs: Long) {
+        val snap = _snapshot.value
+        val curA = snap.loopStartMs ?: return
+        val curB = snap.loopEndMs ?: return
+        val dur = snap.durationMs.coerceAtLeast(curA + 1_000L)
+        val nextB = (curB + deltaMs).coerceIn(curA + 1_000L, dur)
+        _snapshot.update { it.copy(loopEndMs = nextB) }
     }
 
     fun clearAbLoop() {
@@ -308,6 +349,53 @@ class PlaybackController(private val context: Context) {
         )
     }
 
+    fun setPowerPreferences(
+        fadeDurationMs: Int? = null,
+        headsetDoubleClick: String? = null,
+        headsetTripleClick: String? = null,
+        notificationActionsCsv: String? = null,
+        widgetExtraAction: String? = null,
+        widgetShowQueueName: Boolean? = null,
+        queueName: String? = null
+    ) {
+        if (fadeDurationMs != null) {
+            currentFadeMs = fadeDurationMs.coerceIn(0, 1500)
+        }
+        val controller = mediaController ?: return
+        val args = Bundle().apply {
+            fadeDurationMs?.let { putInt(BeatzPlaybackService.EXTRA_FADE_MS, it.coerceIn(0, 1500)) }
+            headsetDoubleClick?.let { putString(BeatzPlaybackService.EXTRA_HEADSET_DOUBLE, it) }
+            headsetTripleClick?.let { putString(BeatzPlaybackService.EXTRA_HEADSET_TRIPLE, it) }
+            notificationActionsCsv?.let { putString(BeatzPlaybackService.EXTRA_NOTIF_ACTIONS, it) }
+            widgetExtraAction?.let { putString(BeatzPlaybackService.EXTRA_WIDGET_ACTION, it) }
+            widgetShowQueueName?.let { putBoolean(BeatzPlaybackService.EXTRA_WIDGET_SHOW_QUEUE, it) }
+            queueName?.let { putString(BeatzPlaybackService.EXTRA_QUEUE_NAME, it) }
+        }
+        controller.sendCustomCommand(
+            SessionCommand(BeatzPlaybackService.ACTION_SET_POWER_PREFS, Bundle.EMPTY),
+            args
+        )
+    }
+
+    fun setAudioPrecision(preampDb: Float, balance: Float, mono: Boolean) {
+        val controller = mediaController ?: return
+        val args = Bundle().apply {
+            putFloat(BeatzPlaybackService.EXTRA_PREAMP_DB, preampDb.coerceIn(-12f, 12f))
+            putFloat(BeatzPlaybackService.EXTRA_AUDIO_BALANCE, balance.coerceIn(-1f, 1f))
+            putBoolean(BeatzPlaybackService.EXTRA_MONO_AUDIO, mono)
+        }
+        controller.sendCustomCommand(
+            SessionCommand(BeatzPlaybackService.ACTION_SET_AUDIO_PRECISION, Bundle.EMPTY),
+            args
+        )
+    }
+
+    fun setPlayerVolume(volume: Float) {
+        runCatching {
+            mediaController?.volume = volume.coerceIn(0f, 1f)
+        }
+    }
+
     fun currentPositionMs(): Long = mediaController?.currentPosition ?: _snapshot.value.positionMs
     fun currentMediaItemIndex(): Int = mediaController?.currentMediaItemIndex ?: _snapshot.value.currentIndex
 
@@ -330,15 +418,20 @@ class PlaybackController(private val context: Context) {
             // Clear A-B loop when changing tracks
             _snapshot.update { it.copy(loopStartMs = null, loopEndMs = null) }
             val autoAdvance = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
+            val isRepeatOne = reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
+            if (isRepeatOne) {
+                onRepeatOneCycle?.invoke()
+            }
             if (autoAdvance) {
                 lastAutoTransitionTimestamp = System.currentTimeMillis()
-            } else {
+            } else if (!isRepeatOne) {
                 runCatching { controller.volume = 1f }
             }
             if (autoAdvance && pendingStopAfterTrack) {
                 pendingStopAfterTrack = false
                 controller.pause()
                 controller.seekTo(0L)
+                runCatching { controller.volume = 1f }
                 onTrackTransition?.invoke(_snapshot.value.currentIndex, controller.currentMediaItemIndex, true)
             } else {
                 onTrackTransition?.invoke(_snapshot.value.currentIndex, controller.currentMediaItemIndex, autoAdvance)

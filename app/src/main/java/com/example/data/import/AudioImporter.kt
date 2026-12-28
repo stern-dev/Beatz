@@ -1,10 +1,16 @@
 package com.example.data.import
 
+import android.Manifest
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.provider.DocumentsContract
+import android.provider.MediaStore
+import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
 import com.example.data.local.TrackEntity
 import com.example.data.repository.BeatzRepository
@@ -17,7 +23,10 @@ import java.security.MessageDigest
 data class ImportResult(
     val importedCount: Int,
     val lyricsMatchedCount: Int,
-    val trackIds: List<Long>
+    val trackIds: List<Long>,
+    val folderCount: Int = 0,
+    val accessDenied: Boolean = false,
+    val errorMessage: String? = null
 )
 
 class AudioImporter(
@@ -27,32 +36,229 @@ class AudioImporter(
     private val supportedExtensions = setOf("mp3", "flac", "wav", "ogg", "m4a", "aac", "opus")
     private val artworkCacheDir = File(context.filesDir, "album_art").apply { mkdirs() }
 
+    fun requiredAudioPermission(): String =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+
+    fun hasAudioReadPermission(): Boolean =
+        ContextCompat.checkSelfPermission(context, requiredAudioPermission()) ==
+            PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Lightweight MediaStore scan across all device folders (including Download/).
+     * Reads metadata directly from cursor columns to stay fast and avoid unnecessary disk writes.
+     */
+    suspend fun scanDeviceAudio(): ImportResult = withContext(Dispatchers.IO) {
+        if (!hasAudioReadPermission()) {
+            return@withContext ImportResult(
+                importedCount = 0,
+                lyricsMatchedCount = 0,
+                trackIds = emptyList(),
+                accessDenied = true,
+                errorMessage = "Audio permission required to scan device folders"
+            )
+        }
+
+        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        } else {
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        }
+
+        val projection = buildList {
+            add(MediaStore.Audio.Media._ID)
+            add(MediaStore.Audio.Media.DISPLAY_NAME)
+            add(MediaStore.Audio.Media.TITLE)
+            add(MediaStore.Audio.Media.ARTIST)
+            add(MediaStore.Audio.Media.ALBUM)
+            add(MediaStore.Audio.Media.ALBUM_ID)
+            add(MediaStore.Audio.Media.DURATION)
+            add(MediaStore.Audio.Media.YEAR)
+            add(MediaStore.Audio.Media.TRACK)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(MediaStore.Audio.Media.RELATIVE_PATH)
+            } else {
+                @Suppress("DEPRECATION")
+                add(MediaStore.Audio.Media.DATA)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                add(MediaStore.Audio.Media.GENRE)
+                add(MediaStore.Audio.Media.ALBUM_ARTIST)
+            }
+        }.toTypedArray()
+
+        val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 OR ${MediaStore.Audio.Media.DURATION} >= 1000"
+        val albumArtBase = Uri.parse("content://media/external/audio/albumart")
+        val trackIds = mutableListOf<Long>()
+        val discoveredFolders = mutableSetOf<String>()
+        var imported = 0
+
+        try {
+            context.contentResolver.query(
+                collection,
+                projection,
+                selection,
+                null,
+                "${MediaStore.Audio.Media.DATE_ADDED} DESC"
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
+                val titleCol = cursor.getColumnIndex(MediaStore.Audio.Media.TITLE)
+                val artistCol = cursor.getColumnIndex(MediaStore.Audio.Media.ARTIST)
+                val albumCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM)
+                val albumIdCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM_ID)
+                val durCol = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION)
+                val yearCol = cursor.getColumnIndex(MediaStore.Audio.Media.YEAR)
+                val trackNumCol = cursor.getColumnIndex(MediaStore.Audio.Media.TRACK)
+                val relPathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH)
+                } else -1
+                @Suppress("DEPRECATION")
+                val dataCol = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+                } else -1
+                val genreCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    cursor.getColumnIndex(MediaStore.Audio.Media.GENRE)
+                } else -1
+                val albumArtistCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM_ARTIST)
+                } else -1
+
+                while (cursor.moveToNext()) {
+                    val mediaId = cursor.getLong(idCol)
+                    val fileName = cursor.getString(nameCol)?.takeIf { it.isNotBlank() } ?: continue
+                    val ext = fileName.substringAfterLast('.', "").lowercase()
+                    if (ext.isNotEmpty() && ext !in supportedExtensions) continue
+
+                    val contentUri = ContentUris.withAppendedId(collection, mediaId)
+                    val rawFolder = when {
+                        relPathCol >= 0 -> cursor.getString(relPathCol)?.trim('/') ?: ""
+                        dataCol >= 0 -> {
+                            val dataPath = cursor.getString(dataCol).orEmpty()
+                            File(dataPath).parentFile?.path?.substringAfter("/0/")?.trim('/') ?: ""
+                        }
+                        else -> ""
+                    }
+                    val folderPath = rawFolder.ifBlank { "Device Audio" }
+                    val folderName = folderPath.substringAfterLast('/').ifBlank { "Device Audio" }
+                    discoveredFolders += folderPath
+
+                    val rawTitle = if (titleCol >= 0) cursor.getString(titleCol) else null
+                    val title = rawTitle?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: fileName.substringBeforeLast('.')
+                    val rawArtist = if (artistCol >= 0) cursor.getString(artistCol) else null
+                    val artist = rawArtist?.trim()?.takeIf { it.isNotEmpty() && it != "<unknown>" }
+                        ?: "Unknown Artist"
+                    val rawAlbum = if (albumCol >= 0) cursor.getString(albumCol) else null
+                    val album = rawAlbum?.trim()?.takeIf { it.isNotEmpty() && it != "<unknown>" }
+                        ?: folderName
+                    val albumId = if (albumIdCol >= 0 && !cursor.isNull(albumIdCol)) cursor.getLong(albumIdCol) else -1L
+                    val artUri = if (albumId > 0L) ContentUris.withAppendedId(albumArtBase, albumId).toString() else null
+                    val durationMs = if (durCol >= 0 && !cursor.isNull(durCol)) cursor.getLong(durCol).coerceAtLeast(0L) else 0L
+                    val year = if (yearCol >= 0 && !cursor.isNull(yearCol)) cursor.getInt(yearCol).takeIf { it > 0 } else null
+                    val rawTrackNum = if (trackNumCol >= 0 && !cursor.isNull(trackNumCol)) cursor.getInt(trackNumCol) else 0
+                    val trackNumber = if (rawTrackNum > 0) rawTrackNum % 1000 else null
+                    val genre = if (genreCol >= 0) cursor.getString(genreCol)?.trim().orEmpty() else ""
+                    val albumArtist = if (albumArtistCol >= 0) cursor.getString(albumArtistCol)?.trim().orEmpty() else ""
+
+                    val entity = TrackEntity(
+                        contentUri = contentUri.toString(),
+                        fileName = fileName,
+                        folderPath = folderPath,
+                        folderName = folderName,
+                        durationMs = durationMs,
+                        title = title,
+                        artist = artist,
+                        album = album,
+                        artworkUri = artUri,
+                        isDemo = false,
+                        genre = genre,
+                        year = year,
+                        trackNumber = trackNumber,
+                        albumArtist = albumArtist
+                    )
+                    val id = repository.upsertImportedTrack(entity, rawLrc = null)
+                    if (id > 0L) {
+                        trackIds.add(id)
+                        imported++
+                    }
+                }
+            }
+        } catch (_: SecurityException) {
+            return@withContext ImportResult(
+                importedCount = imported,
+                lyricsMatchedCount = 0,
+                trackIds = trackIds,
+                folderCount = discoveredFolders.size,
+                accessDenied = true,
+                errorMessage = "Audio permission was revoked or blocked"
+            )
+        } catch (e: Exception) {
+            return@withContext ImportResult(
+                importedCount = imported,
+                lyricsMatchedCount = 0,
+                trackIds = trackIds,
+                folderCount = discoveredFolders.size,
+                errorMessage = e.message ?: "Could not scan device music"
+            )
+        }
+
+        ImportResult(
+            importedCount = imported,
+            lyricsMatchedCount = 0,
+            trackIds = trackIds,
+            folderCount = discoveredFolders.size
+        )
+    }
+
     suspend fun importFolder(treeUri: Uri): ImportResult = withContext(Dispatchers.IO) {
-        runCatching {
+        val persisted = runCatching {
             context.contentResolver.takePersistableUriPermission(
                 treeUri,
                 Intent.FLAG_GRANT_READ_URI_PERMISSION
             )
-        }
-        val root = DocumentFile.fromTreeUri(context, treeUri)
-            ?: return@withContext ImportResult(0, 0, emptyList())
+            true
+        }.getOrDefault(false)
 
-        val rootFolderName = root.name ?: extractReadableFolderName(treeUri)
+        val root = runCatching { DocumentFile.fromTreeUri(context, treeUri) }.getOrNull()
+            ?: return@withContext ImportResult(
+                importedCount = 0,
+                lyricsMatchedCount = 0,
+                trackIds = emptyList(),
+                accessDenied = true,
+                errorMessage = "Android blocked access to this folder. Try Scan Device Music instead."
+            )
+
+        val rootFolderName = runCatching { root.name }.getOrNull() ?: extractReadableFolderName(treeUri)
         val audioEntries = mutableListOf<Triple<DocumentFile, String, String>>() // file, folderPath, folderName
         val lyricsByFolderAndBase = mutableMapOf<String, Uri>() // "folderPath/baseName" -> lrc uri
+        val discoveredFolders = mutableSetOf<String>()
+        var hitSecurityError = false
 
         fun walk(dir: DocumentFile, relativePath: String, displayFolderName: String) {
-            val children = dir.listFiles()
+            val children = try {
+                dir.listFiles()
+            } catch (_: SecurityException) {
+                hitSecurityError = true
+                return
+            } catch (_: Exception) {
+                return
+            }
             for (child in children) {
-                val name = child.name ?: continue
-                if (child.isDirectory) {
+                val name = runCatching { child.name }.getOrNull() ?: continue
+                if (runCatching { child.isDirectory }.getOrDefault(false)) {
                     val subPath = if (relativePath.isBlank()) name else "$relativePath/$name"
                     walk(child, subPath, name)
-                } else if (child.isFile) {
+                } else if (runCatching { child.isFile }.getOrDefault(false)) {
                     val ext = name.substringAfterLast('.', "").lowercase()
                     val base = name.substringBeforeLast('.').lowercase()
                     if (ext in supportedExtensions) {
-                        audioEntries.add(Triple(child, relativePath.ifBlank { rootFolderName }, displayFolderName))
+                        val fp = relativePath.ifBlank { rootFolderName }
+                        discoveredFolders += fp
+                        audioEntries.add(Triple(child, fp, displayFolderName))
                     } else if (ext == "lrc") {
                         lyricsByFolderAndBase["${relativePath.ifBlank { rootFolderName }}/$base"] = child.uri
                     }
@@ -62,12 +268,22 @@ class AudioImporter(
 
         walk(root, rootFolderName, rootFolderName)
 
+        if (audioEntries.isEmpty() && (hitSecurityError || !persisted && !runCatching { root.canRead() }.getOrDefault(false))) {
+            return@withContext ImportResult(
+                importedCount = 0,
+                lyricsMatchedCount = 0,
+                trackIds = emptyList(),
+                accessDenied = true,
+                errorMessage = "Could not read this folder. Try Scan Device Music to import all folders."
+            )
+        }
+
         var imported = 0
         var lyricsMatched = 0
         val trackIds = mutableListOf<Long>()
 
         for ((docFile, folderPath, folderName) in audioEntries) {
-            val fileName = docFile.name ?: "Track"
+            val fileName = runCatching { docFile.name }.getOrNull() ?: "Track"
             val baseName = fileName.substringBeforeLast('.').lowercase()
             val lrcUri = lyricsByFolderAndBase["$folderPath/$baseName"]
             val rawLrc = lrcUri?.let { readTextSafely(it) }
@@ -86,7 +302,13 @@ class AudioImporter(
             }
         }
 
-        ImportResult(imported, lyricsMatched, trackIds)
+        ImportResult(
+            importedCount = imported,
+            lyricsMatchedCount = lyricsMatched,
+            trackIds = trackIds,
+            folderCount = discoveredFolders.size,
+            accessDenied = hitSecurityError && imported == 0
+        )
     }
 
     suspend fun importFiles(uris: List<Uri>): ImportResult = withContext(Dispatchers.IO) {
@@ -101,8 +323,10 @@ class AudioImporter(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
             }
-            val doc = DocumentFile.fromSingleUri(context, uri)
-            val fileName = doc?.name ?: uri.lastPathSegment?.substringAfterLast('/') ?: "Audio Track"
+            val doc = runCatching { DocumentFile.fromSingleUri(context, uri) }.getOrNull()
+            val fileName = runCatching { doc?.name }.getOrNull()
+                ?: uri.lastPathSegment?.substringAfterLast('/')
+                ?: "Audio Track"
             val ext = fileName.substringAfterLast('.', "").lowercase()
             if (ext.isNotEmpty() && ext !in supportedExtensions) continue
 
@@ -133,6 +357,10 @@ class AudioImporter(
         var title = fileName.substringBeforeLast('.')
         var artist = "Unknown Artist"
         var album = folderName.ifBlank { "Local Audio" }
+        var genre = ""
+        var year: Int? = null
+        var trackNumber: Int? = null
+        var albumArtist = ""
         var durationMs = 0L
         var artUri: String? = null
 
@@ -144,6 +372,14 @@ class AudioImporter(
                 ?.trim()?.takeIf { it.isNotEmpty() }?.let { artist = it }
             retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
                 ?.trim()?.takeIf { it.isNotEmpty() }?.let { album = it }
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE)
+                ?.trim()?.takeIf { it.isNotEmpty() }?.let { genre = it }
+            year = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)
+                ?.trim()?.take(4)?.toIntOrNull()
+            trackNumber = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)
+                ?.trim()?.substringBefore('/')?.toIntOrNull()
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
+                ?.trim()?.takeIf { it.isNotEmpty() }?.let { albumArtist = it }
             durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull() ?: 0L
 
@@ -172,7 +408,11 @@ class AudioImporter(
             artist = artist,
             album = album,
             artworkUri = artUri,
-            isDemo = false
+            isDemo = false,
+            genre = genre,
+            year = year,
+            trackNumber = trackNumber,
+            albumArtist = albumArtist
         )
     }
 

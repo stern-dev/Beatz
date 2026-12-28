@@ -343,4 +343,275 @@ class BeatzRepository(private val dao: BeatzDao) {
     }
 
     suspend fun getQueueTrackIds(queueId: Long): List<Long> = dao.getQueueTrackIds(queueId)
+
+    suspend fun getTrackById(trackId: Long): TrackEntity? = dao.getTrackById(trackId)
+
+    // --- Smart Playlists ---
+    val smartPlaylists: Flow<List<com.example.data.local.SmartPlaylistEntity>> = dao.observeAllSmartPlaylists()
+
+    suspend fun createSmartPlaylist(name: String, rulesJson: String, matchAll: Boolean): Long {
+        return dao.insertSmartPlaylist(
+            com.example.data.local.SmartPlaylistEntity(
+                name = name.trim().ifEmpty { "Smart List" },
+                rulesJson = rulesJson,
+                matchAll = matchAll
+            )
+        )
+    }
+
+    suspend fun updateSmartPlaylist(id: Long, name: String, rulesJson: String, matchAll: Boolean) {
+        dao.updateSmartPlaylist(id, name.trim().ifEmpty { "Smart List" }, rulesJson, matchAll)
+    }
+
+    suspend fun deleteSmartPlaylist(id: Long) {
+        dao.deleteSmartPlaylistById(id)
+    }
+
+    // --- Queue Undo Snapshots ---
+    val queueSnapshots: Flow<List<com.example.data.local.QueueSnapshotEntity>> = dao.observeQueueSnapshots()
+
+    suspend fun captureQueueSnapshot(queueId: Long, reason: String): Long? {
+        val queue = dao.getQueueById(queueId) ?: return null
+        val ids = dao.getQueueTrackIds(queueId)
+        if (ids.isEmpty()) return null
+        val snapId = dao.insertQueueSnapshot(
+            com.example.data.local.QueueSnapshotEntity(
+                queueId = queueId,
+                queueName = queue.name,
+                reason = reason,
+                trackIdsCsv = ids.joinToString(","),
+                activeTrackIndex = queue.activeTrackIndex.coerceIn(0, (ids.size - 1).coerceAtLeast(0))
+            )
+        )
+        dao.pruneQueueSnapshots()
+        return snapId
+    }
+
+    suspend fun restoreQueueSnapshot(snapshot: com.example.data.local.QueueSnapshotEntity): Boolean {
+        val targetQueue = dao.getQueueById(snapshot.queueId) ?: return false
+        val allIds = dao.getAllTracksOnce().map { it.id }.toSet()
+        val restoredIds = snapshot.trackIdsCsv
+            .split(",")
+            .mapNotNull { it.trim().toLongOrNull() }
+            .filter { it in allIds }
+        val safeIdx = if (restoredIds.isEmpty()) 0 else snapshot.activeTrackIndex.coerceIn(0, restoredIds.lastIndex)
+        dao.replaceQueueTracks(targetQueue.id, restoredIds)
+        dao.updateQueuePlaybackState(targetQueue.id, safeIdx, 0L)
+        return true
+    }
+
+    suspend fun deleteQueueSnapshot(id: Long) {
+        dao.deleteQueueSnapshotById(id)
+    }
+
+    // --- Queue Clone / Merge / Save as Playlist ---
+    suspend fun cloneQueue(sourceQueueId: Long, newName: String): Result<Long> {
+        val ids = dao.getQueueTrackIds(sourceQueueId)
+        val createRes = createQueue(newName)
+        val newId = createRes.getOrElse { return createRes }
+        if (ids.isNotEmpty()) {
+            dao.replaceQueueTracks(newId, ids)
+        }
+        return Result.success(newId)
+    }
+
+    suspend fun mergeQueueInto(sourceQueueId: Long, targetQueueId: Long): Int {
+        if (sourceQueueId == targetQueueId) return 0
+        val sourceIds = dao.getQueueTrackIds(sourceQueueId)
+        if (sourceIds.isEmpty()) return 0
+        val targetIds = dao.getQueueTrackIds(targetQueueId)
+        val toAdd = sourceIds.filterNot { it in targetIds }
+        if (toAdd.isNotEmpty()) {
+            dao.replaceQueueTracks(targetQueueId, targetIds + toAdd)
+        }
+        return toAdd.size
+    }
+
+    suspend fun saveQueueAsPlaylist(queueId: Long, playlistName: String): Long {
+        val ids = dao.getQueueTrackIds(queueId)
+        val playlistId = createPlaylist(playlistName.trim().ifEmpty { "Queue Playlist" })
+        if (ids.isNotEmpty()) {
+            dao.replacePlaylistTracks(playlistId, ids)
+        }
+        return playlistId
+    }
+
+    // --- Playlist Reorder & Sort ---
+    suspend fun moveTrackInPlaylist(playlistId: Long, fromIndex: Int, toIndex: Int) {
+        val current = dao.getPlaylistTrackIds(playlistId).toMutableList()
+        if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return
+        val moved = current.removeAt(fromIndex)
+        current.add(toIndex, moved)
+        dao.replacePlaylistTracks(playlistId, current)
+    }
+
+    suspend fun replacePlaylistTracks(playlistId: Long, trackIds: List<Long>) {
+        dao.replacePlaylistTracks(playlistId, trackIds)
+    }
+
+    // --- Extended Tags & Position Memory ---
+    suspend fun updateTrackExtendedTags(
+        trackId: Long,
+        title: String?,
+        artist: String?,
+        album: String?,
+        genre: String?,
+        year: Int?,
+        trackNumber: Int?,
+        albumArtist: String?
+    ) {
+        dao.updateTrackExtendedOverrides(
+            trackId = trackId,
+            title = title?.trim()?.takeIf { it.isNotEmpty() },
+            artist = artist?.trim()?.takeIf { it.isNotEmpty() },
+            album = album?.trim()?.takeIf { it.isNotEmpty() },
+            genre = genre?.trim()?.takeIf { it.isNotEmpty() },
+            year = year?.takeIf { it in 1000..2100 },
+            trackNumber = trackNumber?.takeIf { it > 0 },
+            albumArtist = albumArtist?.trim()?.takeIf { it.isNotEmpty() }
+        )
+    }
+
+    suspend fun batchUpdateExtendedTags(
+        trackIds: List<Long>,
+        artist: String?,
+        album: String?,
+        genre: String?,
+        year: Int?,
+        albumArtist: String?
+    ) {
+        if (trackIds.isEmpty()) return
+        artist?.trim()?.takeIf { it.isNotEmpty() }?.let { dao.batchUpdateArtist(trackIds, it) }
+        album?.trim()?.takeIf { it.isNotEmpty() }?.let { dao.batchUpdateAlbum(trackIds, it) }
+        genre?.trim()?.takeIf { it.isNotEmpty() }?.let { dao.batchUpdateGenre(trackIds, it) }
+        year?.takeIf { it in 1000..2100 }?.let { dao.batchUpdateYear(trackIds, it) }
+        albumArtist?.trim()?.takeIf { it.isNotEmpty() }?.let { dao.batchUpdateAlbumArtist(trackIds, it) }
+    }
+
+    suspend fun saveTrackPosition(trackId: Long, positionMs: Long, durationMs: Long) {
+        val safePos = if (durationMs > 0L && positionMs >= (durationMs * 0.97f).toLong()) 0L
+        else positionMs.coerceAtLeast(0L)
+        dao.updateTrackSavedPosition(trackId, safePos)
+    }
+
+    suspend fun setTrackRememberPositionOverride(trackId: Long, override: Boolean?) {
+        dao.setTrackRememberPositionOverride(trackId, override)
+    }
+
+    // --- Full Local Backup & Restore ---
+    suspend fun exportBackupJson(prefs: com.example.data.preferences.PlayerPreferences): String {
+        val tracks = dao.getAllTracksOnce()
+        val trackMap = tracks.associateBy { it.id }
+        val queues = dao.getAllQueues().map { q ->
+            val ids = dao.getQueueTrackIds(q.id)
+            QueueWithTracks(q, ids.mapNotNull { trackMap[it] })
+        }
+        val playlists = dao.getAllPlaylistsOnce().map { p ->
+            val ids = dao.getPlaylistTrackIds(p.id)
+            PlaylistWithTracks(p, ids.mapNotNull { trackMap[it] })
+        }
+        val smartPlaylists = dao.getAllSmartPlaylistsOnce()
+        val lyrics = dao.getAllLyricsOnce()
+        val bookmarks = dao.getAllBookmarksOnce()
+        val history = dao.getAllPlayHistoryOnce()
+        return com.example.data.power.BeatzBackupManager.exportToJson(
+            tracks = tracks,
+            queues = queues,
+            playlists = playlists,
+            smartPlaylists = smartPlaylists,
+            lyrics = lyrics,
+            bookmarks = bookmarks,
+            history = history,
+            prefs = prefs
+        )
+    }
+
+    suspend fun restoreBackup(
+        payload: com.example.data.power.BeatzBackupPayload,
+        replaceExisting: Boolean
+    ): String {
+        val existingTracks = dao.getAllTracksOnce()
+        val idByUri = existingTracks.associate { it.contentUri to it.id }.toMutableMap()
+
+        var restoredTracks = 0
+        payload.tracks.forEach { rec ->
+            val id = idByUri[rec.contentUri] ?: return@forEach
+            dao.updateTrackExtendedOverrides(
+                trackId = id,
+                title = rec.overrideTitle,
+                artist = rec.overrideArtist,
+                album = rec.overrideAlbum,
+                genre = rec.overrideGenre,
+                year = rec.overrideYear,
+                trackNumber = rec.overrideTrackNumber,
+                albumArtist = rec.overrideAlbumArtist
+            )
+            dao.restoreTrackState(
+                trackId = id,
+                isFavorite = rec.isFavorite,
+                playCount = rec.playCount,
+                lastPlayedAt = rec.lastPlayedAt,
+                savedPositionMs = rec.savedPositionMs,
+                rememberOverride = rec.rememberPositionOverride
+            )
+            restoredTracks++
+        }
+
+        if (replaceExisting) {
+            dao.clearAllQueues()
+            dao.clearAllPlaylists()
+            dao.clearAllSmartPlaylists()
+            dao.clearAllLyrics()
+            dao.clearAllBookmarks()
+            dao.clearAllPlayHistory()
+        }
+
+        val currentQueues = dao.getAllQueues()
+        var queueOrder = currentQueues.size
+        payload.queues.take((MAX_QUEUES - if (replaceExisting) 0 else currentQueues.size).coerceAtLeast(0)).forEach { q ->
+            val qId = dao.insertQueue(
+                QueueEntity(
+                    name = q.name.ifBlank { "Queue" },
+                    sortOrder = if (replaceExisting) q.sortOrder else queueOrder++,
+                    activeTrackIndex = q.activeTrackIndex,
+                    lastPositionMs = q.lastPositionMs,
+                    isDefault = replaceExisting && q.isDefault
+                )
+            )
+            val ids = q.trackUris.mapNotNull { idByUri[it] }
+            if (ids.isNotEmpty()) {
+                dao.replaceQueueTracks(qId, ids)
+            }
+        }
+        ensureDefaultQueues()
+
+        payload.playlists.forEach { p ->
+            val pId = dao.insertPlaylist(PlaylistEntity(name = p.name.ifBlank { "Playlist" }, createdAt = p.createdAt))
+            val ids = p.trackUris.mapNotNull { idByUri[it] }
+            if (ids.isNotEmpty()) dao.replacePlaylistTracks(pId, ids)
+        }
+
+        payload.smartPlaylists.forEach { sp ->
+            dao.insertSmartPlaylist(sp.copy(id = 0L))
+        }
+
+        payload.lyrics.forEach { l ->
+            val id = idByUri[l.trackUri] ?: return@forEach
+            dao.upsertLyrics(LyricEntity(trackId = id, rawLrc = l.rawLrc, updatedAt = l.updatedAt))
+        }
+
+        payload.bookmarks.forEach { b ->
+            val id = idByUri[b.trackUri] ?: return@forEach
+            dao.insertBookmark(
+                TrackBookmarkEntity(trackId = id, positionMs = b.positionMs, note = b.note, createdAt = b.createdAt)
+            )
+        }
+
+        payload.history.forEach { h ->
+            val id = idByUri[h.trackUri] ?: return@forEach
+            dao.insertPlayHistory(PlayHistoryEntity(trackId = id, playedAt = h.playedAt, durationMs = h.durationMs))
+        }
+
+        return "Restored $restoredTracks track profiles, ${payload.playlists.size} playlists & ${payload.lyrics.size} lyrics"
+    }
 }

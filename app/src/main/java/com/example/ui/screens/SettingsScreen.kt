@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Lyrics
@@ -125,6 +126,9 @@ fun SettingsScreen(
     onImportFiles: () -> Unit,
     onLoadDemoTracks: () -> Unit,
     onOpenWrap: () -> Unit = {},
+    hasAudioPermission: Boolean = false,
+    onScanDeviceMusic: () -> Unit = {},
+    powerSectionsContent: (@Composable () -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     Dialog(
@@ -635,12 +639,14 @@ fun SettingsScreen(
                                     SettingsActionRow(
                                         icon = Icons.Default.Refresh,
                                         title = "Rescan Saved Folders",
-                                        subtitle = if (stats.savedFoldersCount > 0) {
-                                            "${stats.savedFoldersCount} saved folder(s) linked"
-                                        } else {
-                                            "No folders saved yet"
+                                        subtitle = when {
+                                            hasAudioPermission && stats.savedFoldersCount > 0 ->
+                                                "Device audio + ${stats.savedFoldersCount} linked subfolder(s)"
+                                            hasAudioPermission -> "Check device folders for new audio"
+                                            stats.savedFoldersCount > 0 -> "${stats.savedFoldersCount} saved folder(s) linked"
+                                            else -> "No folders saved yet"
                                         },
-                                        enabled = stats.savedFoldersCount > 0,
+                                        enabled = stats.savedFoldersCount > 0 || hasAudioPermission,
                                         onClick = {
                                             onRescanFolders()
                                             onDismiss()
@@ -649,9 +655,20 @@ fun SettingsScreen(
                                     )
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                     SettingsActionRow(
+                                        icon = Icons.Default.FolderOpen,
+                                        title = "Scan Device Music",
+                                        subtitle = "Find audio in all folders, including Downloads",
+                                        onClick = {
+                                            onDismiss()
+                                            onScanDeviceMusic()
+                                        },
+                                        modifier = Modifier.testTag("settings_scan_device_music_row")
+                                    )
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    SettingsActionRow(
                                         icon = Icons.Default.CreateNewFolder,
-                                        title = "Import Folder (+ .lrc)",
-                                        subtitle = "Scan local directory and auto-match synced lyrics",
+                                        title = "Pick Subfolder (+ .lrc)",
+                                        subtitle = "Select an allowed subfolder to auto-match .lrc lyrics",
                                         onClick = {
                                             onDismiss()
                                             onImportFolder()
@@ -842,6 +859,10 @@ fun SettingsScreen(
                                 }
                             }
                         }
+                    }
+
+                    if (powerSectionsContent != null) {
+                        item { powerSectionsContent() }
                     }
 
                     item { Spacer(modifier = Modifier.height(12.dp)) }

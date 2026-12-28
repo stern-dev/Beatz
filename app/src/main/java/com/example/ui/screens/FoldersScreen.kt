@@ -18,25 +18,31 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,6 +63,17 @@ import com.example.ui.components.TrackRow
 import com.example.ui.theme.glassContainerColor
 import com.example.ui.theme.glassDividerColor
 import com.example.ui.theme.glassPanel
+
+private data class FolderTreeNode(
+    val fullPath: String,
+    val name: String,
+    val totalTracksCount: Int,
+    val directTracksCount: Int,
+    val allTracks: List<TrackEntity>
+)
+
+private fun normalizeFolderPath(raw: String): String =
+    raw.trim().trim('/').replace(Regex("/+"), "/")
 
 @Composable
 fun FoldersScreen(
@@ -80,9 +97,17 @@ fun FoldersScreen(
     onBulkDeleteTracks: (List<TrackEntity>) -> Unit,
     onToggleFavorite: (TrackEntity) -> Unit,
     onEditInfo: (TrackEntity) -> Unit,
-    onDeleteTrack: (TrackEntity) -> Unit
+    onDeleteTrack: (TrackEntity) -> Unit,
+    onExcludeFolder: (FolderGroup) -> Unit = {},
+    hasAudioPermission: Boolean = false,
+    onScanDeviceMusic: () -> Unit = {},
+    compactListMode: Boolean = false,
+    onJumpToAlbum: (String) -> Unit = {},
+    onJumpToArtist: (String) -> Unit = {},
+    onOpenFileInfo: (TrackEntity) -> Unit = {}
 ) {
     val activeFolder = selectedFolderPath?.let { path -> folders.firstOrNull { it.folderPath == path } }
+    var browsePrefix by remember { mutableStateOf("") }
 
     if (activeFolder != null) {
         var selectionMode by remember(activeFolder.folderPath) { mutableStateOf(false) }
@@ -154,6 +179,16 @@ fun FoldersScreen(
                         )
                     }
                     IconButton(
+                        onClick = { onExcludeFolder(activeFolder) },
+                        modifier = Modifier.testTag("folder_exclude_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.VisibilityOff,
+                            contentDescription = "Hide folder from library",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(
                         onClick = { onQueueFolder(activeFolder) },
                         modifier = Modifier.testTag("folder_queue_all_button")
                     ) {
@@ -221,6 +256,7 @@ fun FoldersScreen(
                         hasSyncedLyrics = track.id in lyricsTrackIds,
                         isSelectionMode = selectionMode,
                         isSelected = isSelected,
+                        compact = compactListMode,
                         onClick = {
                             if (selectionMode) {
                                 selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id
@@ -237,11 +273,14 @@ fun FoldersScreen(
                         onAddToPlaylist = { onAddToPlaylist(track) },
                         onToggleFavorite = { onToggleFavorite(track) },
                         onEditInfo = { onEditInfo(track) },
-                        onDeleteFromLibrary = { onDeleteTrack(track) }
+                        onDeleteFromLibrary = { onDeleteTrack(track) },
+                        onJumpToAlbum = { onJumpToAlbum(track.displayAlbum) },
+                        onJumpToArtist = { onJumpToArtist(track.displayArtist) },
+                        onOpenFileInfo = { onOpenFileInfo(track) }
                     )
                     HorizontalDivider(
                         color = glassDividerColor(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                        modifier = Modifier.padding(start = 74.dp)
+                        modifier = Modifier.padding(start = if (compactListMode) 62.dp else 74.dp)
                     )
                 }
             }
@@ -268,55 +307,156 @@ fun FoldersScreen(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Select a music folder to browse and play directories directly, just like Musicolet.",
+                text = "Scan all audio folders (including Downloads) with one permission prompt, or pick a subfolder to match .lrc lyrics.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.height(18.dp))
             Button(
-                onClick = onImportFolder,
+                onClick = onScanDeviceMusic,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary
                 ),
+                modifier = Modifier.testTag("folders_scan_device_button")
+            ) {
+                Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Scan Device Music")
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onImportFolder,
                 modifier = Modifier.testTag("folders_empty_import_button")
             ) {
                 Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Select Folder")
+                Text("Pick Subfolder (+ .lrc)")
             }
         }
     } else {
+        // Compute nested subfolder hierarchy from folderPath segments
+        val childSubfolders = remember(folders, browsePrefix) {
+            val map = linkedMapOf<String, MutableList<TrackEntity>>()
+            val directCounts = mutableMapOf<String, Int>()
+            folders.forEach { fg ->
+                val norm = normalizeFolderPath(fg.folderPath)
+                if (browsePrefix.isEmpty()) {
+                    val seg = norm.substringBefore('/').ifEmpty { fg.folderName }
+                    val list = map.getOrPut(seg) { mutableListOf() }
+                    list.addAll(fg.tracks)
+                    if (!norm.contains('/')) directCounts[seg] = (directCounts[seg] ?: 0) + fg.tracks.size
+                } else if (norm.startsWith("$browsePrefix/")) {
+                    val remainder = norm.removePrefix("$browsePrefix/")
+                    val seg = remainder.substringBefore('/')
+                    val full = "$browsePrefix/$seg"
+                    val list = map.getOrPut(full) { mutableListOf() }
+                    list.addAll(fg.tracks)
+                    if (!remainder.contains('/')) directCounts[full] = (directCounts[full] ?: 0) + fg.tracks.size
+                }
+            }
+            map.entries.map { (fullPath, tracks) ->
+                FolderTreeNode(
+                    fullPath = fullPath,
+                    name = fullPath.substringAfterLast('/'),
+                    totalTracksCount = tracks.size,
+                    directTracksCount = directCounts[fullPath] ?: 0,
+                    allTracks = tracks
+                )
+            }.sortedBy { it.name.lowercase() }
+        }
+
+        val directFolderAtPrefix = remember(folders, browsePrefix) {
+            if (browsePrefix.isEmpty()) null
+            else folders.firstOrNull { normalizeFolderPath(it.folderPath) == browsePrefix }
+        }
+
+        val breadcrumbs = remember(browsePrefix) {
+            if (browsePrefix.isEmpty()) emptyList()
+            else {
+                val parts = browsePrefix.split('/')
+                parts.indices.map { i -> parts.take(i + 1).joinToString("/") to parts[i] }
+            }
+        }
+
+        val hasAnyNested = remember(folders) {
+            folders.any { normalizeFolderPath(it.folderPath).contains('/') }
+        }
+
+        if (browsePrefix.isNotEmpty()) {
+            BackHandler {
+                browsePrefix = if (browsePrefix.contains('/')) browsePrefix.substringBeforeLast('/') else ""
+            }
+        }
+
         Column(modifier = Modifier.fillMaxSize()) {
-            if (hasSavedFolders) {
+            if (hasSavedFolders || hasAudioPermission || browsePrefix.isNotEmpty()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "${folders.size} FOLDER(S)",
+                        text = if (browsePrefix.isEmpty()) "${folders.size} FOLDER(S)"
+                        else "${childSubfolders.size} SUBFOLDER(S)",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    TextButton(
-                        onClick = onRescanFolders,
-                        modifier = Modifier.testTag("rescan_folders_button")
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Rescan Folders", style = MaterialTheme.typography.labelLarge)
+                    if (hasSavedFolders || hasAudioPermission) {
+                        TextButton(
+                            onClick = onRescanFolders,
+                            modifier = Modifier.testTag("rescan_folders_button")
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Rescan Folders", style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                 }
             }
+
+            if (hasAnyNested && browsePrefix.isNotEmpty()) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    item(key = "root_crumb") {
+                        FilterChip(
+                            selected = browsePrefix.isEmpty(),
+                            onClick = { browsePrefix = "" },
+                            label = { Text("All") },
+                            modifier = Modifier.testTag("folder_breadcrumb_root")
+                        )
+                    }
+                    itemsIndexed(breadcrumbs, key = { _, pair -> pair.first }) { idx, (fullPath, label) ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            FilterChip(
+                                selected = idx == breadcrumbs.lastIndex,
+                                onClick = { browsePrefix = fullPath },
+                                label = { Text(label, maxLines = 1) }
+                            )
+                        }
+                    }
+                }
+            }
+
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(folders, key = { it.folderPath }) { folder ->
+                items(childSubfolders, key = { "node_${it.fullPath}" }) { node ->
+                    val exactFolder = folders.firstOrNull { normalizeFolderPath(it.folderPath) == node.fullPath }
+                    val hasChildren = folders.any { normalizeFolderPath(it.folderPath).startsWith("${node.fullPath}/") }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -325,8 +465,16 @@ fun FoldersScreen(
                                 fallbackColor = MaterialTheme.colorScheme.surfaceContainer,
                                 fallbackBorderColor = MaterialTheme.colorScheme.outlineVariant
                             )
-                            .clickable { onOpenFolder(folder.folderPath) }
-                            .testTag("folder_card_${folder.folderName}")
+                            .clickable {
+                                if (hasChildren) {
+                                    browsePrefix = node.fullPath
+                                } else if (exactFolder != null) {
+                                    onOpenFolder(exactFolder.folderPath)
+                                } else {
+                                    browsePrefix = node.fullPath
+                                }
+                            }
+                            .testTag("folder_card_${node.name}")
                     ) {
                         Row(
                             modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
@@ -340,7 +488,7 @@ fun FoldersScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Folder,
+                                    imageVector = if (hasChildren) Icons.Default.FolderOpen else Icons.Default.Folder,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(24.dp)
@@ -349,7 +497,7 @@ fun FoldersScreen(
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = folder.folderName,
+                                    text = node.name,
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
@@ -357,14 +505,20 @@ fun FoldersScreen(
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "${folder.folderPath} • ${folder.tracks.size} track(s)",
+                                    text = if (hasChildren) "${node.fullPath} • ${node.totalTracksCount} track(s) in subfolders"
+                                    else "${node.fullPath} • ${node.totalTracksCount} track(s)",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            IconButton(onClick = { onQueueFolder(folder) }) {
+                            IconButton(
+                                onClick = {
+                                    val fg = exactFolder ?: FolderGroup(node.fullPath, node.name, node.allTracks)
+                                    onQueueFolder(fg)
+                                }
+                            ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.QueueMusic,
                                     contentDescription = "Add folder to queue",
@@ -372,7 +526,7 @@ fun FoldersScreen(
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
-                            IconButton(onClick = { onPlayTracksNow(folder.tracks, 0) }) {
+                            IconButton(onClick = { onPlayTracksNow(node.allTracks, 0) }) {
                                 Icon(
                                     imageVector = Icons.Default.PlayArrow,
                                     contentDescription = "Play folder",
@@ -381,6 +535,36 @@ fun FoldersScreen(
                                 )
                             }
                         }
+                    }
+                }
+
+                if (directFolderAtPrefix != null && directFolderAtPrefix.tracks.isNotEmpty()) {
+                    item(key = "direct_header") {
+                        Text(
+                            text = "TRACKS IN ${directFolderAtPrefix.folderName.uppercase()}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                        )
+                    }
+                    itemsIndexed(directFolderAtPrefix.tracks, key = { _, t -> "dt_${t.id}" }) { index, track ->
+                        TrackRow(
+                            track = track,
+                            isActive = track.id == currentTrackId,
+                            isPlaying = track.id == currentTrackId && isPlaying,
+                            hasSyncedLyrics = track.id in lyricsTrackIds,
+                            compact = compactListMode,
+                            onClick = { onPlayTracksNow(directFolderAtPrefix.tracks, index) },
+                            onPlayNext = { onPlayNext(track) },
+                            onAddToQueue = { onAddToQueue(track) },
+                            onAddToPlaylist = { onAddToPlaylist(track) },
+                            onToggleFavorite = { onToggleFavorite(track) },
+                            onEditInfo = { onEditInfo(track) },
+                            onDeleteFromLibrary = { onDeleteTrack(track) },
+                            onJumpToAlbum = { onJumpToAlbum(track.displayAlbum) },
+                            onJumpToArtist = { onJumpToArtist(track.displayArtist) },
+                            onOpenFileInfo = { onOpenFileInfo(track) }
+                        )
                     }
                 }
             }

@@ -27,7 +27,17 @@ data class TrackEntity(
     val dateAdded: Long = System.currentTimeMillis(),
     val isFavorite: Boolean = false,
     val playCount: Int = 0,
-    val lastPlayedAt: Long = 0L
+    val lastPlayedAt: Long = 0L,
+    val genre: String = "",
+    val year: Int? = null,
+    val trackNumber: Int? = null,
+    val albumArtist: String = "",
+    val overrideGenre: String? = null,
+    val overrideYear: Int? = null,
+    val overrideTrackNumber: Int? = null,
+    val overrideAlbumArtist: String? = null,
+    val savedPositionMs: Long = 0L,
+    val rememberPositionOverride: Boolean? = null
 ) {
     val displayTitle: String
         get() = overrideTitle?.takeIf { it.isNotBlank() } ?: title.ifBlank { fileName.substringBeforeLast('.') }
@@ -37,6 +47,18 @@ data class TrackEntity(
 
     val displayAlbum: String
         get() = overrideAlbum?.takeIf { it.isNotBlank() } ?: album.ifBlank { folderName.ifBlank { "Local Audio" } }
+
+    val displayGenre: String
+        get() = overrideGenre?.takeIf { it.isNotBlank() } ?: genre.trim()
+
+    val displayYear: Int?
+        get() = overrideYear ?: year
+
+    val displayTrackNumber: Int?
+        get() = overrideTrackNumber ?: trackNumber
+
+    val displayAlbumArtist: String
+        get() = overrideAlbumArtist?.takeIf { it.isNotBlank() } ?: albumArtist.trim()
 
     val initials: String
         get() {
@@ -222,9 +244,11 @@ enum class EqPreset(val displayName: String, val gainsDb: List<Float>) {
 data class SleepTimerState(
     val label: String = "Off",
     val remainingSeconds: Long = 0L,
-    val stopAfterCurrentTrack: Boolean = false
+    val stopAfterCurrentTrack: Boolean = false,
+    val remainingTracks: Int = 0,
+    val fadeOutEnabled: Boolean = true
 ) {
-    val isActive: Boolean get() = remainingSeconds > 0L || stopAfterCurrentTrack
+    val isActive: Boolean get() = remainingSeconds > 0L || stopAfterCurrentTrack || remainingTracks > 0
 }
 
 enum class TrackSortOption(val label: String) {
@@ -239,8 +263,125 @@ enum class TrackSortOption(val label: String) {
     }
 }
 
+enum class CollectionSortOption(val label: String) {
+    TITLE("Title (A–Z)"),
+    ARTIST("Artist (A–Z)"),
+    ALBUM("Album (A–Z)"),
+    DURATION("Duration (Short → Long)"),
+    YEAR("Year (Newest)"),
+    REVERSE("Reverse Current Order"),
+    SHUFFLE("Shuffle Permanently")
+}
+
 enum class SmartPlaylistType(val title: String) {
     FAVORITES("Favorites"),
     RECENTLY_PLAYED("Recently Played"),
     MOST_PLAYED("Most Played")
 }
+
+@Entity(tableName = "smart_playlists")
+data class SmartPlaylistEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val name: String,
+    val rulesJson: String,
+    val matchAll: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "queue_snapshots",
+    indices = [Index("createdAt")]
+)
+data class QueueSnapshotEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val queueId: Long,
+    val queueName: String,
+    val reason: String,
+    val trackIdsCsv: String,
+    val activeTrackIndex: Int,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+enum class RememberPositionMode(val label: String, val subtitle: String) {
+    OFF("Off", "Always start tracks from 0:00"),
+    LONG_ONLY("Long Tracks (≥10m)", "Auto-resume mixes, podcasts & audiobooks"),
+    ALL("All Tracks", "Remember exact spot for every song");
+
+    companion object {
+        fun fromName(name: String?): RememberPositionMode =
+            entries.firstOrNull { it.name == name } ?: LONG_ONLY
+    }
+}
+
+enum class HeadsetAction(val label: String) {
+    NONE("Do Nothing"),
+    PLAY_PAUSE("Play / Pause"),
+    NEXT("Next Track"),
+    PREVIOUS("Previous Track"),
+    SEEK_BACK_10("Rewind 10s"),
+    SEEK_FWD_10("Forward 10s"),
+    ADD_BOOKMARK("Add Bookmark"),
+    TOGGLE_FAVORITE("Toggle Favorite"),
+    NEXT_QUEUE("Switch Next Queue");
+
+    companion object {
+        fun fromName(name: String?, default: HeadsetAction): HeadsetAction =
+            entries.firstOrNull { it.name == name } ?: default
+    }
+}
+
+enum class PlayerQuickAction(val label: String) {
+    AB_LOOP("A-B Loop"),
+    BOOKMARKS("Bookmarks"),
+    SPEED("Speed"),
+    UP_NEXT("Up Next"),
+    FAVORITE("Favorite"),
+    SHARE_LYRICS("Share Lyric");
+
+    companion object {
+        val DEFAULT_ORDER = listOf(AB_LOOP, BOOKMARKS, SPEED, UP_NEXT)
+
+        fun parseList(raw: String?): List<PlayerQuickAction> {
+            if (raw.isNullOrBlank()) return DEFAULT_ORDER
+            val parsed = raw.split(",").mapNotNull { token ->
+                entries.firstOrNull { it.name == token.trim() }
+            }.distinct()
+            return if (parsed.isEmpty()) DEFAULT_ORDER else parsed.take(4)
+        }
+    }
+}
+
+enum class NotificationCustomAction(val label: String) {
+    FAVORITE("Favorite"),
+    BOOKMARK("Bookmark"),
+    REWIND_10("Rewind 10s"),
+    FORWARD_10("Forward 10s"),
+    REPEAT("Repeat"),
+    SHUFFLE("Shuffle");
+
+    companion object {
+        val DEFAULT_SELECTION = listOf(FAVORITE, REWIND_10)
+
+        fun parseList(raw: String?): List<NotificationCustomAction> {
+            if (raw == null) return DEFAULT_SELECTION
+            if (raw.isBlank()) return emptyList()
+            return raw.split(",").mapNotNull { token ->
+                entries.firstOrNull { it.name == token.trim() }
+            }.distinct().take(2)
+        }
+    }
+}
+
+enum class WidgetExtraAction(val label: String) {
+    NONE("Hidden"),
+    FAVORITE("Favorite"),
+    BOOKMARK("Bookmark"),
+    SHUFFLE("Shuffle"),
+    REPEAT("Repeat");
+
+    companion object {
+        fun fromName(name: String?): WidgetExtraAction =
+            entries.firstOrNull { it.name == name } ?: FAVORITE
+    }
+}
+

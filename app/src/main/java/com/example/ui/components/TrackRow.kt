@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
@@ -26,8 +27,11 @@ import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -78,9 +82,16 @@ fun TrackRow(
     onAddToPlaylist: (() -> Unit)? = null,
     onToggleFavorite: (() -> Unit)? = null,
     onEditInfo: (() -> Unit)? = null,
-    onDeleteFromLibrary: (() -> Unit)? = null
+    onDeleteFromLibrary: (() -> Unit)? = null,
+    compact: Boolean = false,
+    onJumpToAlbum: (() -> Unit)? = null,
+    onJumpToArtist: (() -> Unit)? = null,
+    onJumpToFolder: (() -> Unit)? = null,
+    onOpenFileInfo: (() -> Unit)? = null
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    val artSize = if (compact) 34.dp else 46.dp
+    val vertPad = if (compact) 4.dp else 8.dp
 
     val rowBackground = when {
         isDragging -> MaterialTheme.colorScheme.surfaceContainerHigh
@@ -97,7 +108,7 @@ fun TrackRow(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .padding(start = if (showReorderControls && dragHandleModifier != null) 4.dp else 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
+            .padding(start = if (showReorderControls && dragHandleModifier != null) 4.dp else 16.dp, end = 4.dp, top = vertPad, bottom = vertPad)
             .testTag("track_row_${track.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -135,14 +146,14 @@ fun TrackRow(
                 artworkUri = track.artworkUri,
                 initials = track.initials,
                 contentDescription = "${track.displayTitle} cover art",
-                size = 46.dp,
-                cornerRadius = 8.dp
+                size = artSize,
+                cornerRadius = if (compact) 6.dp else 8.dp
             )
             if (isActive && !isSelectionMode) {
                 Box(
                     modifier = Modifier
-                        .size(46.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .size(artSize)
+                        .clip(RoundedCornerShape(if (compact) 6.dp else 8.dp))
                         .background(MaterialTheme.colorScheme.background.copy(alpha = 0.58f)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -150,13 +161,13 @@ fun TrackRow(
                         imageVector = if (isPlaying) Icons.Default.GraphicEq else Icons.Default.PlayArrow,
                         contentDescription = if (isPlaying) "Now playing" else "Selected track",
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(if (compact) 18.dp else 22.dp)
                     )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.width(12.dp))
+        Spacer(modifier = Modifier.width(if (compact) 10.dp else 12.dp))
 
         Column(modifier = Modifier.weight(1f)) {
             Row(
@@ -165,7 +176,7 @@ fun TrackRow(
             ) {
                 Text(
                     text = track.displayTitle,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,
                     color = if (isActive || isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -332,6 +343,46 @@ fun TrackRow(
                             onClick = {
                                 menuExpanded = false
                                 onEditInfo()
+                            }
+                        )
+                    }
+                    if (onOpenFileInfo != null) {
+                        DropdownMenuItem(
+                            text = { Text("File Info") },
+                            leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenFileInfo()
+                            }
+                        )
+                    }
+                    if (onJumpToAlbum != null) {
+                        DropdownMenuItem(
+                            text = { Text("Jump to Album") },
+                            leadingIcon = { Icon(Icons.Default.Album, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onJumpToAlbum()
+                            }
+                        )
+                    }
+                    if (onJumpToArtist != null) {
+                        DropdownMenuItem(
+                            text = { Text("Jump to Artist") },
+                            leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onJumpToArtist()
+                            }
+                        )
+                    }
+                    if (onJumpToFolder != null) {
+                        DropdownMenuItem(
+                            text = { Text("Jump to Folder") },
+                            leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onJumpToFolder()
                             }
                         )
                     }

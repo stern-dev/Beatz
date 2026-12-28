@@ -44,7 +44,28 @@ data class PlayerPreferences(
     val resumeOnConnect: Boolean = false,
     val autoRescanOnLaunch: Boolean = false,
     val sortOption: String = "TITLE",
-    val sortAscending: Boolean = true
+    val sortAscending: Boolean = true,
+    // Power-user Pack preferences
+    val minTrackDurationSec: Int = 0,
+    val excludedFolders: Set<String> = emptySet(),
+    val rememberPositionMode: String = "LONG_ONLY",
+    val fadeDurationMs: Int = 0,
+    val headsetDoubleClickAction: String = "NEXT",
+    val headsetTripleClickAction: String = "PREVIOUS",
+    val playerActionOrder: String = "AB_LOOP,BOOKMARKS,SPEED,UP_NEXT",
+    val bottomTabOrder: String = "NOW_PLAYING,QUEUES,FOLDERS,SONGS,PLAYLISTS",
+    val hiddenBottomTabs: Set<String> = emptySet(),
+    val notificationCustomActions: String = "FAVORITE,REWIND_10",
+    val widgetExtraAction: String = "FAVORITE",
+    val widgetShowQueueName: Boolean = true,
+    // Speed, Gestures & Precision Pack preferences
+    val skipIntervalSeconds: Int = 10,
+    val compactListMode: Boolean = false,
+    val preampDb: Float = 0f,
+    val audioBalance: Float = 0f,
+    val monoAudioEnabled: Boolean = false,
+    val sleepFadeOutEnabled: Boolean = true,
+    val repeatOneTargetCount: Int = 0
 )
 
 class PlayerPreferencesRepository(private val context: Context) {
@@ -75,6 +96,26 @@ class PlayerPreferencesRepository(private val context: Context) {
         val AUTO_RESCAN_ON_LAUNCH = booleanPreferencesKey("auto_rescan_on_launch")
         val SORT_OPTION = stringPreferencesKey("sort_option")
         val SORT_ASCENDING = booleanPreferencesKey("sort_ascending")
+
+        val MIN_TRACK_DURATION_SEC = intPreferencesKey("min_track_duration_sec")
+        val EXCLUDED_FOLDERS = stringSetPreferencesKey("excluded_folders")
+        val REMEMBER_POSITION_MODE = stringPreferencesKey("remember_position_mode")
+        val FADE_DURATION_MS = intPreferencesKey("fade_duration_ms")
+        val HEADSET_DOUBLE_ACTION = stringPreferencesKey("headset_double_action")
+        val HEADSET_TRIPLE_ACTION = stringPreferencesKey("headset_triple_action")
+        val PLAYER_ACTION_ORDER = stringPreferencesKey("player_action_order")
+        val BOTTOM_TAB_ORDER = stringPreferencesKey("bottom_tab_order")
+        val HIDDEN_BOTTOM_TABS = stringSetPreferencesKey("hidden_bottom_tabs")
+        val NOTIFICATION_CUSTOM_ACTIONS = stringPreferencesKey("notification_custom_actions")
+        val WIDGET_EXTRA_ACTION = stringPreferencesKey("widget_extra_action")
+        val WIDGET_SHOW_QUEUE_NAME = booleanPreferencesKey("widget_show_queue_name")
+        val SKIP_INTERVAL_SECONDS = intPreferencesKey("skip_interval_seconds")
+        val COMPACT_LIST_MODE = booleanPreferencesKey("compact_list_mode")
+        val PREAMP_DB = floatPreferencesKey("preamp_db")
+        val AUDIO_BALANCE = floatPreferencesKey("audio_balance")
+        val MONO_AUDIO_ENABLED = booleanPreferencesKey("mono_audio_enabled")
+        val SLEEP_FADE_OUT_ENABLED = booleanPreferencesKey("sleep_fade_out_enabled")
+        val REPEAT_ONE_TARGET_COUNT = intPreferencesKey("repeat_one_target_count")
     }
 
     val preferencesFlow: Flow<PlayerPreferences> = context.beatzDataStore.data.map { prefs ->
@@ -113,7 +154,26 @@ class PlayerPreferencesRepository(private val context: Context) {
             resumeOnConnect = prefs[Keys.RESUME_ON_CONNECT] ?: false,
             autoRescanOnLaunch = prefs[Keys.AUTO_RESCAN_ON_LAUNCH] ?: false,
             sortOption = prefs[Keys.SORT_OPTION] ?: "TITLE",
-            sortAscending = prefs[Keys.SORT_ASCENDING] ?: true
+            sortAscending = prefs[Keys.SORT_ASCENDING] ?: true,
+            minTrackDurationSec = (prefs[Keys.MIN_TRACK_DURATION_SEC] ?: 0).coerceIn(0, 300),
+            excludedFolders = prefs[Keys.EXCLUDED_FOLDERS] ?: emptySet(),
+            rememberPositionMode = prefs[Keys.REMEMBER_POSITION_MODE] ?: "LONG_ONLY",
+            fadeDurationMs = (prefs[Keys.FADE_DURATION_MS] ?: 0).coerceIn(0, 1500),
+            headsetDoubleClickAction = prefs[Keys.HEADSET_DOUBLE_ACTION] ?: "NEXT",
+            headsetTripleClickAction = prefs[Keys.HEADSET_TRIPLE_ACTION] ?: "PREVIOUS",
+            playerActionOrder = prefs[Keys.PLAYER_ACTION_ORDER] ?: "AB_LOOP,BOOKMARKS,SPEED,UP_NEXT",
+            bottomTabOrder = prefs[Keys.BOTTOM_TAB_ORDER] ?: "NOW_PLAYING,QUEUES,FOLDERS,SONGS,PLAYLISTS",
+            hiddenBottomTabs = prefs[Keys.HIDDEN_BOTTOM_TABS] ?: emptySet(),
+            notificationCustomActions = prefs[Keys.NOTIFICATION_CUSTOM_ACTIONS] ?: "FAVORITE,REWIND_10",
+            widgetExtraAction = prefs[Keys.WIDGET_EXTRA_ACTION] ?: "FAVORITE",
+            widgetShowQueueName = prefs[Keys.WIDGET_SHOW_QUEUE_NAME] ?: true,
+            skipIntervalSeconds = (prefs[Keys.SKIP_INTERVAL_SECONDS] ?: 10).coerceIn(5, 60),
+            compactListMode = prefs[Keys.COMPACT_LIST_MODE] ?: false,
+            preampDb = (prefs[Keys.PREAMP_DB] ?: 0f).coerceIn(-12f, 12f),
+            audioBalance = (prefs[Keys.AUDIO_BALANCE] ?: 0f).coerceIn(-1f, 1f),
+            monoAudioEnabled = prefs[Keys.MONO_AUDIO_ENABLED] ?: false,
+            sleepFadeOutEnabled = prefs[Keys.SLEEP_FADE_OUT_ENABLED] ?: true,
+            repeatOneTargetCount = (prefs[Keys.REPEAT_ONE_TARGET_COUNT] ?: 0).coerceIn(0, 20)
         )
     }
 
@@ -222,5 +282,89 @@ class PlayerPreferencesRepository(private val context: Context) {
 
     suspend fun setAutoRescanOnLaunch(enabled: Boolean) {
         context.beatzDataStore.edit { it[Keys.AUTO_RESCAN_ON_LAUNCH] = enabled }
+    }
+
+    suspend fun setMinTrackDurationSec(seconds: Int) {
+        context.beatzDataStore.edit { it[Keys.MIN_TRACK_DURATION_SEC] = seconds.coerceIn(0, 300) }
+    }
+
+    suspend fun setExcludedFolders(folders: Set<String>) {
+        context.beatzDataStore.edit { it[Keys.EXCLUDED_FOLDERS] = folders }
+    }
+
+    suspend fun addExcludedFolder(folderPath: String) {
+        if (folderPath.isBlank()) return
+        context.beatzDataStore.edit { prefs ->
+            val current = prefs[Keys.EXCLUDED_FOLDERS] ?: emptySet()
+            prefs[Keys.EXCLUDED_FOLDERS] = current + folderPath
+        }
+    }
+
+    suspend fun removeExcludedFolder(folderPath: String) {
+        context.beatzDataStore.edit { prefs ->
+            val current = prefs[Keys.EXCLUDED_FOLDERS] ?: emptySet()
+            prefs[Keys.EXCLUDED_FOLDERS] = current - folderPath
+        }
+    }
+
+    suspend fun setRememberPositionMode(mode: String) {
+        context.beatzDataStore.edit { it[Keys.REMEMBER_POSITION_MODE] = mode }
+    }
+
+    suspend fun setFadeDurationMs(durationMs: Int) {
+        context.beatzDataStore.edit { it[Keys.FADE_DURATION_MS] = durationMs.coerceIn(0, 1500) }
+    }
+
+    suspend fun setHeadsetActions(doubleClick: String, tripleClick: String) {
+        context.beatzDataStore.edit {
+            it[Keys.HEADSET_DOUBLE_ACTION] = doubleClick
+            it[Keys.HEADSET_TRIPLE_ACTION] = tripleClick
+        }
+    }
+
+    suspend fun setPlayerActionOrder(orderCsv: String) {
+        context.beatzDataStore.edit { it[Keys.PLAYER_ACTION_ORDER] = orderCsv }
+    }
+
+    suspend fun setBottomTabConfig(orderCsv: String, hiddenTabs: Set<String>) {
+        context.beatzDataStore.edit {
+            it[Keys.BOTTOM_TAB_ORDER] = orderCsv
+            it[Keys.HIDDEN_BOTTOM_TABS] = hiddenTabs
+        }
+    }
+
+    suspend fun setNotificationCustomActions(actionsCsv: String) {
+        context.beatzDataStore.edit { it[Keys.NOTIFICATION_CUSTOM_ACTIONS] = actionsCsv }
+    }
+
+    suspend fun setWidgetConfig(extraAction: String, showQueueName: Boolean) {
+        context.beatzDataStore.edit {
+            it[Keys.WIDGET_EXTRA_ACTION] = extraAction
+            it[Keys.WIDGET_SHOW_QUEUE_NAME] = showQueueName
+        }
+    }
+
+    suspend fun setSkipIntervalSeconds(seconds: Int) {
+        context.beatzDataStore.edit { it[Keys.SKIP_INTERVAL_SECONDS] = seconds.coerceIn(5, 60) }
+    }
+
+    suspend fun setCompactListMode(enabled: Boolean) {
+        context.beatzDataStore.edit { it[Keys.COMPACT_LIST_MODE] = enabled }
+    }
+
+    suspend fun setAudioPrecision(preampDb: Float, balance: Float, mono: Boolean) {
+        context.beatzDataStore.edit {
+            it[Keys.PREAMP_DB] = preampDb.coerceIn(-12f, 12f)
+            it[Keys.AUDIO_BALANCE] = balance.coerceIn(-1f, 1f)
+            it[Keys.MONO_AUDIO_ENABLED] = mono
+        }
+    }
+
+    suspend fun setSleepFadeOutEnabled(enabled: Boolean) {
+        context.beatzDataStore.edit { it[Keys.SLEEP_FADE_OUT_ENABLED] = enabled }
+    }
+
+    suspend fun setRepeatOneTargetCount(count: Int) {
+        context.beatzDataStore.edit { it[Keys.REPEAT_ONE_TARGET_COUNT] = count.coerceIn(0, 20) }
     }
 }

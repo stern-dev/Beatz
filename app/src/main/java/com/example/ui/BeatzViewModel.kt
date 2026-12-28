@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.AppContainer
 import com.example.data.import.AudioImporter
 import com.example.data.import.DemoTrackSeeder
+import com.example.data.local.CollectionSortOption
 import com.example.data.local.EqPreset
 import com.example.data.local.FolderGroup
 import com.example.data.local.PlayHistoryEntity
@@ -21,11 +22,20 @@ import com.example.data.local.TrackEntity
 import com.example.data.local.TrackSortOption
 import com.example.data.lyrics.LrcParser
 import com.example.data.lyrics.LyricLine
+import com.example.data.local.QueueSnapshotEntity
+import com.example.data.local.SmartPlaylistEntity
+import com.example.data.power.BeatzBackupManager
+import com.example.data.power.BeatzBackupPayload
+import com.example.data.power.DuplicateFinder
+import com.example.data.power.M3uPlaylistCodec
+import com.example.data.power.SmartPlaylistEngine
 import com.example.data.preferences.PlayerPreferences
 import com.example.data.preferences.PlayerPreferencesRepository
 import com.example.data.repository.BeatzRepository
 import com.example.playback.PlaybackController
 import com.example.playback.PlaybackSnapshot
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -151,6 +161,27 @@ class BeatzViewModel(
             initialValue = emptyList()
         )
 
+    val smartPlaylists: StateFlow<List<SmartPlaylistEntity>> = repository.smartPlaylists
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList()
+        )
+
+    val queueSnapshots: StateFlow<List<QueueSnapshotEntity>> = repository.queueSnapshots
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList()
+        )
+
+    private val _undoNotice = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val undoNotice: SharedFlow<String> = _undoNotice.asSharedFlow()
+
+    private val _lastSnapshotId = MutableStateFlow<Long?>(null)
+
+    private var lastActiveTrackIdForPos: Long? = null
+
     private var sleepJob: Job? = null
     private var initialQueueLoaded = false
     private var initialLandingResolved = false
@@ -200,14 +231,24 @@ class BeatzViewModel(
         runtimeFlow,
         filterFlow
     ) { data, nav, runtime, filter ->
+        val minDurationMs = data.prefs.minTrackDurationSec.coerceAtLeast(0) * 1000L
+        val excluded = data.prefs.excludedFolders
+        val visibleTracks = data.tracks.filter { track ->
+            val notExcluded = track.folderPath !in excluded
+            val meetsMinDur = minDurationMs <= 0L || track.durationMs == 0L || track.durationMs >= minDurationMs
+            notExcluded && meetsMinDur
+        }
+
         val query = nav.query.trim().lowercase()
         val artistFilter = filter.artistFilter
         val albumFilter = filter.albumFilter
-        val searched = data.tracks.filter { track ->
+        val searched = visibleTracks.filter { track ->
             val matchesQuery = query.isEmpty() ||
                 track.displayTitle.lowercase().contains(query) ||
                 track.displayArtist.lowercase().contains(query) ||
                 track.displayAlbum.lowercase().contains(query) ||
+                track.displayGenre.lowercase().contains(query) ||
+                track.displayAlbumArtist.lowercase().contains(query) ||
                 track.folderName.lowercase().contains(query) ||
                 track.folderPath.lowercase().contains(query)
             val matchesArtist = artistFilter == null || track.displayArtist == artistFilter
@@ -223,13 +264,13 @@ class BeatzViewModel(
             TrackSortOption.DATE_ADDED -> searched.sortedBy { it.dateAdded }
         }.let { if (data.prefs.sortAscending) it else it.reversed() }
 
-        val artists = data.tracks.map { it.displayArtist }.distinct().sortedBy { it.lowercase() }
-        val albums = data.tracks.map { it.displayAlbum }.distinct().sortedBy { it.lowercase() }
-        val favorites = data.tracks.filter { it.isFavorite }.sortedBy { it.displayTitle.lowercase() }
-        val recentlyPlayed = data.tracks.filter { it.lastPlayedAt > 0L }.sortedByDescending { it.lastPlayedAt }
-        val mostPlayed = data.tracks.filter { it.playCount > 0 }.sortedByDescending { it.playCount }
+        val artists = visibleTracks.map { it.displayArtist }.distinct().sortedBy { it.lowercase() }
+        val albums = visibleTracks.map { it.displayAlbum }.distinct().sortedBy { it.lowercase() }
+        val favorites = visibleTracks.filter { it.isFavorite }.sortedBy { it.displayTitle.lowercase() }
+        val recentlyPlayed = visibleTracks.filter { it.lastPlayedAt > 0L }.sortedByDescending { it.lastPlayedAt }
+        val mostPlayed = visibleTracks.filter { it.playCount > 0 }.sortedByDescending { it.playCount }
 
-        val folders = data.tracks
+        val folders = visibleTracks
             .groupBy { it.folderPath.ifBlank { "Local Audio" } }
             .entries
             .sortedBy { it.key.lowercase() }
@@ -282,15 +323,46 @@ class BeatzViewModel(
 
     init {
         playbackController.connect()
-        playbackController.onTrackTransition = { _, newIndex, endedBySleep ->
+        playbackController.onTrackTransition = { _, newIndex, endedNaturally ->
             viewModelScope.launch {
                 val activeId = uiState.value.activeQueueId
                 if (activeId > 0L) {
                     repository.saveQueuePlaybackState(activeId, newIndex, 0L)
                 }
-                if (endedBySleep && _sleepTimer.value.stopAfterCurrentTrack) {
-                    _sleepTimer.value = SleepTimerState()
+                val sleep = _sleepTimer.value
+                if (endedNaturally && sleep.stopAfterCurrentTrack) {
+                    _sleepTimer.value = SleepTimerState(fadeOutEnabled = uiState.value.preferences.sleepFadeOutEnabled)
                     _messages.tryEmit("Sleep timer paused playback")
+                } else if (endedNaturally && sleep.remainingTracks > 0) {
+                    val left = sleep.remainingTracks - 1
+                    if (left <= 0) {
+                        playbackController.pause()
+                        saveActivePositionNow()
+                        _sleepTimer.value = SleepTimerState(fadeOutEnabled = uiState.value.preferences.sleepFadeOutEnabled)
+                        _messages.tryEmit("Sleep timer paused after tracks")
+                    } else {
+                        playbackController.setStopAfterCurrentTrack(left == 1)
+                        _sleepTimer.value = sleep.copy(
+                            label = "$left track${if (left == 1) "" else "s"}",
+                            remainingTracks = left
+                        )
+                    }
+                }
+            }
+        }
+        playbackController.onRepeatOneCycle = {
+            val prefs = uiState.value.preferences
+            if (prefs.repeatMode == RepeatModeOption.ONE && prefs.repeatOneTargetCount > 0) {
+                val nextRem = repeatOneRemaining - 1
+                if (nextRem <= 0) {
+                    repeatOneRemaining = 0
+                    viewModelScope.launch {
+                        preferencesRepo.setRepeatMode(RepeatModeOption.ALL)
+                        playbackController.setRepeatMode(RepeatModeOption.ALL)
+                        _messages.tryEmit("Finished ${prefs.repeatOneTargetCount}× repeat • continuing queue")
+                    }
+                } else {
+                    repeatOneRemaining = nextRem
                 }
             }
         }
@@ -301,9 +373,14 @@ class BeatzViewModel(
         }
         playbackController.onPeriodicPositionSave = { index, posMs ->
             viewModelScope.launch {
-                val activeId = uiState.value.activeQueueId
+                val state = uiState.value
+                val activeId = state.activeQueueId
                 if (activeId > 0L) {
                     repository.saveQueuePlaybackState(activeId, index, posMs)
+                }
+                val track = state.currentTrack
+                if (track != null && shouldRememberPosition(track, state.preferences.rememberPositionMode)) {
+                    repository.saveTrackPosition(track.id, posMs, state.effectiveDurationMs)
                 }
             }
         }
@@ -329,10 +406,14 @@ class BeatzViewModel(
             }
             _isLoading.value = false
 
-            if (prefs.autoRescanOnLaunch && prefs.savedFolderUris.isNotEmpty()) {
+            if (prefs.autoRescanOnLaunch && (prefs.savedFolderUris.isNotEmpty() || importer.hasAudioReadPermission())) {
                 launch {
                     val beforeCount = repository.allTracks.first().size
                     var addedAny = 0
+                    if (importer.hasAudioReadPermission()) {
+                        val msRes = runCatching { importer.scanDeviceAudio() }.getOrNull()
+                        if (msRes != null) addedAny += msRes.importedCount
+                    }
                     for (uriStr in prefs.savedFolderUris) {
                         val result = runCatching { importer.importFolder(Uri.parse(uriStr)) }.getOrNull()
                         if (result != null) addedAny += result.importedCount
@@ -386,6 +467,20 @@ class BeatzViewModel(
                     playbackController.applyEqualizer(eqEnabled, eqBands, bass, virt, loud)
                     playbackController.setVolumeNormalization(prefs.volumeNormalizationEnabled)
                     playbackController.setHeadsetPreferences(prefs.pauseOnDisconnect, prefs.resumeOnConnect)
+                    playbackController.setPowerPreferences(
+                        fadeDurationMs = prefs.fadeDurationMs,
+                        headsetDoubleClick = prefs.headsetDoubleClickAction,
+                        headsetTripleClick = prefs.headsetTripleClickAction,
+                        notificationActionsCsv = prefs.notificationCustomActions,
+                        widgetExtraAction = prefs.widgetExtraAction,
+                        widgetShowQueueName = prefs.widgetShowQueueName,
+                        queueName = target.queue.name
+                    )
+                    playbackController.setAudioPrecision(
+                        preampDb = prefs.preampDb,
+                        balance = prefs.audioBalance,
+                        mono = prefs.monoAudioEnabled
+                    )
                 }
             }
         }
@@ -435,12 +530,60 @@ class BeatzViewModel(
     }
 
     // --- Import & Demo Seed ---
+    fun requiredAudioPermission(): String = importer.requiredAudioPermission()
+
+    fun hasAudioReadPermission(): Boolean = importer.hasAudioReadPermission()
+
+    fun scanDeviceMusic() {
+        viewModelScope.launch {
+            _isImporting.value = true
+            try {
+                val beforeCount = repository.allTracks.first().size
+                val result = importer.scanDeviceAudio()
+                if (result.accessDenied && result.importedCount == 0) {
+                    _messages.tryEmit(result.errorMessage ?: "Audio permission required to scan device music")
+                    return@launch
+                }
+                if (result.importedCount > 0) {
+                    val activeId = uiState.value.activeQueueId
+                    if (activeId > 0L && uiState.value.activeQueue?.tracks.isNullOrEmpty()) {
+                        repository.replaceQueueTracks(activeId, result.trackIds, 0, 0L)
+                        syncActiveQueueToPlayer(autoPlay = false)
+                    }
+                    val afterCount = repository.allTracks.first().size
+                    val netNew = (afterCount - beforeCount).coerceAtLeast(0)
+                    val folderLabel = if (result.folderCount > 0) " across ${result.folderCount} folder(s)" else ""
+                    val msg = if (beforeCount == 0 || netNew == result.importedCount) {
+                        "Found ${result.importedCount} song(s)$folderLabel"
+                    } else if (netNew > 0) {
+                        "Added $netNew new song(s) • ${result.importedCount} total$folderLabel"
+                    } else {
+                        "Library up to date • ${result.importedCount} song(s)$folderLabel"
+                    }
+                    _messages.tryEmit(msg)
+                } else {
+                    _messages.tryEmit(result.errorMessage ?: "No supported audio files found on device")
+                }
+            } finally {
+                _isImporting.value = false
+            }
+        }
+    }
+
     fun importFolder(treeUri: Uri) {
         viewModelScope.launch {
             _isImporting.value = true
             try {
-                preferencesRepo.addSavedFolderUri(treeUri.toString())
                 val result = importer.importFolder(treeUri)
+                if (result.accessDenied) {
+                    _messages.tryEmit(
+                        result.errorMessage
+                            ?: "Folder access blocked by Android. Try Scan Device Music instead."
+                    )
+                    return@launch
+                }
+                // Only persist the folder URI once we know we can actually read it.
+                preferencesRepo.addSavedFolderUri(treeUri.toString())
                 if (result.importedCount > 0) {
                     val activeId = uiState.value.activeQueueId
                     if (activeId > 0L && uiState.value.activeQueue?.tracks.isNullOrEmpty()) {
@@ -462,24 +605,37 @@ class BeatzViewModel(
 
     fun rescanSavedFolders() {
         val uris = uiState.value.preferences.savedFolderUris
-        if (uris.isEmpty()) {
+        val canScanMediaStore = importer.hasAudioReadPermission()
+        if (uris.isEmpty() && !canScanMediaStore) {
             _messages.tryEmit("No saved folders to rescan yet")
             return
         }
         viewModelScope.launch {
             _isImporting.value = true
             try {
-                var totalImported = 0
+                val beforeCount = repository.allTracks.first().size
+                var totalChecked = 0
                 var totalLyrics = 0
+                if (canScanMediaStore) {
+                    val msRes = runCatching { importer.scanDeviceAudio() }.getOrNull()
+                    if (msRes != null) totalChecked += msRes.importedCount
+                }
                 for (uriStr in uris) {
                     val result = runCatching { importer.importFolder(Uri.parse(uriStr)) }.getOrNull()
-                    if (result != null) {
-                        totalImported += result.importedCount
+                    if (result != null && !result.accessDenied) {
+                        totalChecked += result.importedCount
                         totalLyrics += result.lyricsMatchedCount
                     }
                 }
+                val afterCount = repository.allTracks.first().size
+                val netNew = (afterCount - beforeCount).coerceAtLeast(0)
                 val lyricNote = if (totalLyrics > 0) " • $totalLyrics .lrc" else ""
-                _messages.tryEmit("Rescanned ${uris.size} folder(s): $totalImported tracks checked$lyricNote")
+                val msg = if (netNew > 0) {
+                    "Rescan added $netNew new track(s)$lyricNote"
+                } else {
+                    "Rescanned: $totalChecked track(s) checked$lyricNote"
+                }
+                _messages.tryEmit(msg)
             } finally {
                 _isImporting.value = false
             }
@@ -585,6 +741,7 @@ class BeatzViewModel(
 
             playbackController.setPlaybackSpeedAndPitch(nextSpeed, nextPitch)
             playbackController.applyEqualizer(nextEqEnabled, nextEqBands, nextBass, nextVirt, nextLoud)
+            playbackController.setPowerPreferences(queueName = target.queue.name)
 
             val notes = buildList {
                 if (freshQueue.lastPositionMs > 0L) add(LrcParser.formatDuration(freshQueue.lastPositionMs))
@@ -640,11 +797,17 @@ class BeatzViewModel(
 
     fun clearQueue(queueId: Long) {
         viewModelScope.launch {
+            val snapId = repository.captureQueueSnapshot(queueId, "Cleared queue")
             repository.clearQueue(queueId)
             if (queueId == uiState.value.activeQueueId) {
                 playbackController.setQueueItems(emptyList(), 0, 0L, autoPlay = false)
             }
-            _messages.tryEmit("Queue cleared")
+            if (snapId != null) {
+                _lastSnapshotId.value = snapId
+                _undoNotice.tryEmit("Queue cleared")
+            } else {
+                _messages.tryEmit("Queue cleared")
+            }
         }
     }
 
@@ -695,9 +858,18 @@ class BeatzViewModel(
         val activeId = uiState.value.activeQueueId
         if (activeId <= 0L) return
         viewModelScope.launch {
+            saveCurrentTrackMemoryIfNeeded()
+            repository.captureQueueSnapshot(activeId, "Replaced queue")?.let { _lastSnapshotId.value = it }
             val safeIdx = startIndex.coerceIn(0, tracks.lastIndex)
-            repository.replaceQueueTracks(activeId, tracks.map { it.id }, safeIdx, 0L)
-            playbackController.setQueueItems(tracks, safeIdx, 0L, autoPlay = true)
+            val targetTrack = tracks[safeIdx]
+            val resumePos = if (shouldRememberPosition(targetTrack, uiState.value.preferences.rememberPositionMode) &&
+                targetTrack.savedPositionMs > 2_000L
+            ) targetTrack.savedPositionMs else 0L
+            repository.replaceQueueTracks(activeId, tracks.map { it.id }, safeIdx, resumePos)
+            playbackController.setQueueItems(tracks, safeIdx, resumePos, autoPlay = true)
+            if (resumePos > 0L) {
+                _messages.tryEmit("Resumed at ${LrcParser.formatDuration(resumePos)}")
+            }
         }
     }
 
@@ -707,11 +879,19 @@ class BeatzViewModel(
         val active = uiState.value.activeQueue ?: return
         if (index !in active.tracks.indices) return
         viewModelScope.launch {
-            repository.saveQueuePlaybackState(active.queue.id, index, 0L)
+            saveCurrentTrackMemoryIfNeeded()
+            val targetTrack = active.tracks[index]
+            val resumePos = if (shouldRememberPosition(targetTrack, uiState.value.preferences.rememberPositionMode) &&
+                targetTrack.savedPositionMs > 2_000L
+            ) targetTrack.savedPositionMs else 0L
+            repository.saveQueuePlaybackState(active.queue.id, index, resumePos)
             if (playbackController.snapshot.value.currentMediaId == null) {
-                playbackController.setQueueItems(active.tracks, index, 0L, autoPlay = true)
+                playbackController.setQueueItems(active.tracks, index, resumePos, autoPlay = true)
             } else {
-                playbackController.playAtIndex(index, 0L)
+                playbackController.playAtIndex(index, resumePos)
+            }
+            if (resumePos > 0L) {
+                _messages.tryEmit("Resumed at ${LrcParser.formatDuration(resumePos)}")
             }
         }
     }
@@ -721,6 +901,7 @@ class BeatzViewModel(
         if (activeId <= 0L) return
         viewModelScope.launch {
             val wasPlaying = playbackController.snapshot.value.isPlaying
+            val snapId = repository.captureQueueSnapshot(activeId, "Removed track")
             repository.removeTrackFromQueue(activeId, position)
             val updated = repository.queuesWithTracks.first().firstOrNull { it.queue.id == activeId }
             if (updated != null) {
@@ -730,6 +911,10 @@ class BeatzViewModel(
                     updated.queue.lastPositionMs,
                     autoPlay = wasPlaying && updated.tracks.isNotEmpty()
                 )
+            }
+            if (snapId != null) {
+                _lastSnapshotId.value = snapId
+                _undoNotice.tryEmit("Removed track from queue")
             }
         }
     }
@@ -809,13 +994,17 @@ class BeatzViewModel(
         }
     }
 
+    private var repeatOneRemaining: Int = 0
+
     fun seekBackward10s() {
-        playbackController.seekBy(-10_000L)
+        val delta = uiState.value.preferences.skipIntervalSeconds.coerceIn(5, 60) * 1000L
+        playbackController.seekBy(-delta)
         saveActivePositionNow()
     }
 
     fun seekForward10s() {
-        playbackController.seekBy(10_000L)
+        val delta = uiState.value.preferences.skipIntervalSeconds.coerceIn(5, 60) * 1000L
+        playbackController.seekBy(delta)
         saveActivePositionNow()
     }
 
@@ -837,14 +1026,27 @@ class BeatzViewModel(
     }
 
     fun cycleRepeatMode() {
-        val next = when (uiState.value.preferences.repeatMode) {
+        val prefs = uiState.value.preferences
+        val next = when (prefs.repeatMode) {
             RepeatModeOption.OFF -> RepeatModeOption.ALL
             RepeatModeOption.ALL -> RepeatModeOption.ONE
             RepeatModeOption.ONE -> RepeatModeOption.OFF
         }
+        repeatOneRemaining = if (next == RepeatModeOption.ONE && prefs.repeatOneTargetCount > 0) {
+            prefs.repeatOneTargetCount
+        } else 0
         viewModelScope.launch {
             preferencesRepo.setRepeatMode(next)
             playbackController.setRepeatMode(next)
+        }
+    }
+
+    fun setRepeatOneTargetCount(count: Int) {
+        val clamped = count.coerceIn(0, 20)
+        repeatOneRemaining = if (uiState.value.preferences.repeatMode == RepeatModeOption.ONE && clamped > 0) clamped else 0
+        viewModelScope.launch {
+            preferencesRepo.setRepeatOneTargetCount(clamped)
+            _messages.tryEmit(if (clamped == 0) "Repeat One set to continuous" else "Repeat One set to ${clamped}×")
         }
     }
 
@@ -1122,25 +1324,40 @@ class BeatzViewModel(
     fun setSleepTimerMinutes(minutes: Int) {
         sleepJob?.cancel()
         playbackController.setStopAfterCurrentTrack(false)
+        playbackController.setPlayerVolume(1f)
+        val fadeEnabled = uiState.value.preferences.sleepFadeOutEnabled
         if (minutes <= 0) {
-            _sleepTimer.value = SleepTimerState()
+            _sleepTimer.value = SleepTimerState(fadeOutEnabled = fadeEnabled)
             _messages.tryEmit("Sleep timer turned off")
             return
         }
         val totalSeconds = minutes * 60L
-        _sleepTimer.value = SleepTimerState(label = "${minutes}m", remainingSeconds = totalSeconds)
+        _sleepTimer.value = SleepTimerState(
+            label = "${minutes}m",
+            remainingSeconds = totalSeconds,
+            fadeOutEnabled = fadeEnabled
+        )
         _messages.tryEmit("Sleep timer set for $minutes min")
         sleepJob = viewModelScope.launch {
             var remaining = totalSeconds
+            val fadeWindow = 8L
             while (isActive && remaining > 0L) {
                 delay(1_000L)
                 remaining--
-                _sleepTimer.value = SleepTimerState(label = "${minutes}m", remainingSeconds = remaining)
+                if (fadeEnabled && remaining in 0L..fadeWindow) {
+                    playbackController.setPlayerVolume((remaining.toFloat() / fadeWindow.toFloat()).coerceIn(0.02f, 1f))
+                }
+                _sleepTimer.value = SleepTimerState(
+                    label = "${minutes}m",
+                    remainingSeconds = remaining,
+                    fadeOutEnabled = fadeEnabled
+                )
             }
             if (isActive) {
                 playbackController.pause()
+                playbackController.setPlayerVolume(1f)
                 saveActivePositionNow()
-                _sleepTimer.value = SleepTimerState()
+                _sleepTimer.value = SleepTimerState(fadeOutEnabled = fadeEnabled)
                 _messages.tryEmit("Sleep timer paused playback")
             }
         }
@@ -1148,21 +1365,160 @@ class BeatzViewModel(
 
     fun setSleepAfterCurrentTrack() {
         sleepJob?.cancel()
+        playbackController.setPlayerVolume(1f)
         playbackController.setStopAfterCurrentTrack(true)
-        _sleepTimer.value = SleepTimerState(label = "End of track", stopAfterCurrentTrack = true)
+        _sleepTimer.value = SleepTimerState(
+            label = "End of track",
+            stopAfterCurrentTrack = true,
+            fadeOutEnabled = uiState.value.preferences.sleepFadeOutEnabled
+        )
         _messages.tryEmit("Playback will pause after this track")
+    }
+
+    fun setSleepAfterTracks(trackCount: Int) {
+        sleepJob?.cancel()
+        playbackController.setPlayerVolume(1f)
+        val safe = trackCount.coerceIn(1, 20)
+        playbackController.setStopAfterCurrentTrack(safe == 1)
+        _sleepTimer.value = SleepTimerState(
+            label = "$safe track${if (safe == 1) "" else "s"}",
+            stopAfterCurrentTrack = safe == 1,
+            remainingTracks = safe,
+            fadeOutEnabled = uiState.value.preferences.sleepFadeOutEnabled
+        )
+        _messages.tryEmit("Playback will pause after $safe track(s)")
+    }
+
+    fun toggleSleepFadeOut() {
+        val next = !uiState.value.preferences.sleepFadeOutEnabled
+        viewModelScope.launch {
+            preferencesRepo.setSleepFadeOutEnabled(next)
+            _sleepTimer.value = _sleepTimer.value.copy(fadeOutEnabled = next)
+        }
     }
 
     fun cancelSleepTimer() {
         sleepJob?.cancel()
         playbackController.setStopAfterCurrentTrack(false)
-        _sleepTimer.value = SleepTimerState()
+        playbackController.setPlayerVolume(1f)
+        _sleepTimer.value = SleepTimerState(fadeOutEnabled = uiState.value.preferences.sleepFadeOutEnabled)
     }
 
-    // --- Tag & Lyrics Editing ---
-    fun saveTrackInfo(trackId: Long, title: String?, artist: String?, album: String?) {
+    // --- Speed, Gestures & Precision Setters ---
+    fun setSkipIntervalSeconds(seconds: Int) {
         viewModelScope.launch {
-            repository.updateTrackTags(trackId, title, artist, album)
+            preferencesRepo.setSkipIntervalSeconds(seconds)
+            _messages.tryEmit("Skip interval set to ${seconds}s")
+        }
+    }
+
+    fun toggleCompactListMode() {
+        val next = !uiState.value.preferences.compactListMode
+        viewModelScope.launch {
+            preferencesRepo.setCompactListMode(next)
+        }
+    }
+
+    fun setAudioPrecision(preampDb: Float, balance: Float, mono: Boolean) {
+        viewModelScope.launch {
+            preferencesRepo.setAudioPrecision(preampDb, balance, mono)
+            playbackController.setAudioPrecision(preampDb, balance, mono)
+        }
+    }
+
+    // --- Jump To Contextual Navigation ---
+    fun jumpToAlbum(album: String) {
+        _selectedArtistFilter.value = null
+        _selectedAlbumFilter.value = album
+        _selectedTab.value = BeatzTab.SONGS
+    }
+
+    fun jumpToArtist(artist: String) {
+        _selectedAlbumFilter.value = null
+        _selectedArtistFilter.value = artist
+        _selectedTab.value = BeatzTab.SONGS
+    }
+
+    fun jumpToFolder(folderPath: String) {
+        _selectedFolderPath.value = folderPath
+        _selectedTab.value = BeatzTab.FOLDERS
+    }
+
+    // --- Permanent Sorting (Queues & Playlists) ---
+    fun sortQueuePermanently(queueId: Long, option: CollectionSortOption) {
+        val queue = uiState.value.queues.firstOrNull { it.queue.id == queueId } ?: return
+        if (queue.tracks.size < 2) return
+        val currentTrackId = uiState.value.currentTrack?.id
+        val sortedTracks = sortTracksForCollection(queue.tracks, option)
+        val newActiveIdx = currentTrackId?.let { id ->
+            sortedTracks.indexOfFirst { it.id == id }.takeIf { it >= 0 }
+        } ?: queue.queue.activeTrackIndex.coerceIn(0, sortedTracks.lastIndex)
+        viewModelScope.launch {
+            val snapId = repository.captureQueueSnapshot(queueId, "Sorted by ${option.label}")
+            repository.replaceQueueTracks(queueId, sortedTracks.map { it.id }, newActiveIdx, playbackController.currentPositionMs())
+            if (queueId == uiState.value.activeQueueId) {
+                syncActiveQueueToPlayer(autoPlay = playbackController.snapshot.value.isPlaying)
+            }
+            if (snapId != null) {
+                _lastSnapshotId.value = snapId
+                _undoNotice.tryEmit("Queue sorted: ${option.label}")
+            } else {
+                _messages.tryEmit("Queue sorted: ${option.label}")
+            }
+        }
+    }
+
+    fun sortPlaylistPermanently(playlistId: Long, option: CollectionSortOption) {
+        val playlist = uiState.value.playlists.firstOrNull { it.playlist.id == playlistId } ?: return
+        if (playlist.tracks.size < 2) return
+        val sortedTracks = sortTracksForCollection(playlist.tracks, option)
+        viewModelScope.launch {
+            repository.replacePlaylistTracks(playlistId, sortedTracks.map { it.id })
+            _messages.tryEmit("Playlist sorted: ${option.label}")
+        }
+    }
+
+    private fun sortTracksForCollection(tracks: List<TrackEntity>, option: CollectionSortOption): List<TrackEntity> =
+        when (option) {
+            CollectionSortOption.TITLE -> tracks.sortedBy { it.displayTitle.lowercase() }
+            CollectionSortOption.ARTIST -> tracks.sortedWith(
+                compareBy<TrackEntity> { it.displayArtist.lowercase() }.thenBy { it.displayTitle.lowercase() }
+            )
+            CollectionSortOption.ALBUM -> tracks.sortedWith(
+                compareBy<TrackEntity> { it.displayAlbum.lowercase() }
+                    .thenBy { it.displayTrackNumber ?: Int.MAX_VALUE }
+                    .thenBy { it.displayTitle.lowercase() }
+            )
+            CollectionSortOption.DURATION -> tracks.sortedBy { it.durationMs }
+            CollectionSortOption.YEAR -> tracks.sortedWith(
+                compareByDescending<TrackEntity> { it.displayYear ?: 0 }.thenBy { it.displayTitle.lowercase() }
+            )
+            CollectionSortOption.REVERSE -> tracks.reversed()
+            CollectionSortOption.SHUFFLE -> tracks.shuffled()
+        }
+
+    // --- Tag & Lyrics Editing ---
+    fun saveTrackInfo(
+        trackId: Long,
+        title: String?,
+        artist: String?,
+        album: String?,
+        genre: String? = null,
+        year: Int? = null,
+        trackNumber: Int? = null,
+        albumArtist: String? = null
+    ) {
+        viewModelScope.launch {
+            repository.updateTrackExtendedTags(
+                trackId = trackId,
+                title = title,
+                artist = artist,
+                album = album,
+                genre = genre,
+                year = year,
+                trackNumber = trackNumber,
+                albumArtist = albumArtist
+            )
             val refreshed = repository.allTracks.first().firstOrNull { it.id == trackId }
             if (refreshed != null) {
                 playbackController.updateCurrentItemMetadata(refreshed)
@@ -1171,11 +1527,20 @@ class BeatzViewModel(
         }
     }
 
-    fun batchUpdateTrackTags(trackIds: List<Long>, artist: String?, album: String?) {
+    fun batchUpdateTrackTags(
+        trackIds: List<Long>,
+        artist: String?,
+        album: String?,
+        genre: String? = null,
+        year: Int? = null,
+        albumArtist: String? = null
+    ) {
         if (trackIds.isEmpty()) return
-        if (artist.isNullOrBlank() && album.isNullOrBlank()) return
+        if (artist.isNullOrBlank() && album.isNullOrBlank() && genre.isNullOrBlank() &&
+            year == null && albumArtist.isNullOrBlank()
+        ) return
         viewModelScope.launch {
-            repository.batchUpdateTrackTags(trackIds, artist, album)
+            repository.batchUpdateExtendedTags(trackIds, artist, album, genre, year, albumArtist)
             val currentId = uiState.value.currentTrack?.id
             if (currentId != null && currentId in trackIds) {
                 val refreshed = repository.allTracks.first().firstOrNull { it.id == currentId }
@@ -1326,13 +1691,338 @@ class BeatzViewModel(
         }
     }
 
+    fun moveTrackInPlaylist(playlistId: Long, fromIndex: Int, toIndex: Int) {
+        viewModelScope.launch {
+            repository.moveTrackInPlaylist(playlistId, fromIndex, toIndex)
+        }
+    }
+
+    // --- Smart Playlists ---
+    fun createSmartPlaylist(name: String, rulesJson: String, matchAll: Boolean) {
+        viewModelScope.launch {
+            repository.createSmartPlaylist(name, rulesJson, matchAll)
+            _messages.tryEmit("Created smart list \"${name.trim()}\"")
+        }
+    }
+
+    fun updateSmartPlaylist(id: Long, name: String, rulesJson: String, matchAll: Boolean) {
+        viewModelScope.launch {
+            repository.updateSmartPlaylist(id, name, rulesJson, matchAll)
+            _messages.tryEmit("Smart list updated")
+        }
+    }
+
+    fun deleteSmartPlaylist(id: Long) {
+        viewModelScope.launch {
+            repository.deleteSmartPlaylist(id)
+            _messages.tryEmit("Smart list deleted")
+        }
+    }
+
+    // --- Queue Undo History, Clone, Merge, Save as Playlist, Dedupe ---
+    fun undoLastQueueChange() {
+        val snapId = _lastSnapshotId.value ?: return
+        viewModelScope.launch {
+            val snap = queueSnapshots.value.firstOrNull { it.id == snapId }
+                ?: repository.queueSnapshots.first().firstOrNull { it.id == snapId }
+                ?: return@launch
+            restoreQueueSnapshot(snap)
+            _lastSnapshotId.value = null
+        }
+    }
+
+    fun restoreQueueSnapshot(snapshot: QueueSnapshotEntity) {
+        viewModelScope.launch {
+            val ok = repository.restoreQueueSnapshot(snapshot)
+            if (ok) {
+                repository.deleteQueueSnapshot(snapshot.id)
+                if (snapshot.queueId == uiState.value.activeQueueId) {
+                    syncActiveQueueToPlayer(autoPlay = false)
+                }
+                _messages.tryEmit("Restored ${snapshot.queueName}")
+            } else {
+                _messages.tryEmit("Original queue no longer exists")
+            }
+        }
+    }
+
+    fun cloneQueue(queueId: Long) {
+        val src = uiState.value.queues.firstOrNull { it.queue.id == queueId } ?: return
+        viewModelScope.launch {
+            val res = repository.cloneQueue(queueId, "${src.queue.name} Copy")
+            res.onSuccess {
+                _messages.tryEmit("Cloned \"${src.queue.name}\"")
+            }.onFailure {
+                _messages.tryEmit(it.message ?: "Could not clone queue")
+            }
+        }
+    }
+
+    fun mergeQueueInto(sourceQueueId: Long, targetQueueId: Long) {
+        viewModelScope.launch {
+            val added = repository.mergeQueueInto(sourceQueueId, targetQueueId)
+            val targetName = uiState.value.queues.firstOrNull { it.queue.id == targetQueueId }?.queue?.name ?: "Queue"
+            if (targetQueueId == uiState.value.activeQueueId) {
+                syncActiveQueueToPlayer(autoPlay = playbackController.snapshot.value.isPlaying)
+            }
+            _messages.tryEmit(if (added > 0) "Merged $added track(s) into $targetName" else "All tracks already in $targetName")
+        }
+    }
+
+    fun saveQueueAsPlaylist(queueId: Long) {
+        val src = uiState.value.queues.firstOrNull { it.queue.id == queueId } ?: return
+        if (src.tracks.isEmpty()) {
+            _messages.tryEmit("Queue is empty")
+            return
+        }
+        viewModelScope.launch {
+            repository.saveQueueAsPlaylist(queueId, src.queue.name)
+            _messages.tryEmit("Saved \"${src.queue.name}\" as playlist")
+        }
+    }
+
+    fun removeDuplicatesFromActiveQueue() {
+        val active = uiState.value.activeQueue ?: return
+        val dupPositions = DuplicateFinder.findQueueDuplicatePositions(active.tracks)
+        if (dupPositions.isEmpty()) {
+            _messages.tryEmit("No duplicates found in ${active.queue.name}")
+            return
+        }
+        viewModelScope.launch {
+            val snapId = repository.captureQueueSnapshot(active.queue.id, "Removed duplicates")
+            val unique = active.tracks.filterIndexed { idx, _ -> idx !in dupPositions.toSet() }
+            val safeIdx = active.queue.activeTrackIndex.coerceIn(0, (unique.size - 1).coerceAtLeast(0))
+            repository.replaceQueueTracks(active.queue.id, unique.map { it.id }, safeIdx, 0L)
+            syncActiveQueueToPlayer(autoPlay = playbackController.snapshot.value.isPlaying)
+            if (snapId != null) {
+                _lastSnapshotId.value = snapId
+                _undoNotice.tryEmit("Removed ${dupPositions.size} duplicate(s)")
+            }
+        }
+    }
+
+    // --- A-B Loop Fine Nudge ---
+    fun nudgeLoopStart(deltaMs: Long) = playbackController.nudgeLoopStart(deltaMs)
+    fun nudgeLoopEnd(deltaMs: Long) = playbackController.nudgeLoopEnd(deltaMs)
+
+    // --- Position Memory Helpers ---
+    private fun shouldRememberPosition(track: TrackEntity, modeName: String): Boolean {
+        track.rememberPositionOverride?.let { return it }
+        return when (modeName) {
+            "ALL" -> true
+            "LONG_ONLY" -> track.durationMs >= 10L * 60L * 1000L
+            else -> false
+        }
+    }
+
+    private suspend fun saveCurrentTrackMemoryIfNeeded() {
+        val state = uiState.value
+        val track = state.currentTrack ?: return
+        val pos = playbackController.currentPositionMs()
+        if (shouldRememberPosition(track, state.preferences.rememberPositionMode) && pos > 0L) {
+            repository.saveTrackPosition(track.id, pos, state.effectiveDurationMs)
+        }
+    }
+
+    fun toggleTrackRememberPosition(track: TrackEntity) {
+        viewModelScope.launch {
+            val next: Boolean? = when (track.rememberPositionOverride) {
+                null -> true
+                true -> false
+                false -> null
+            }
+            repository.setTrackRememberPositionOverride(track.id, next)
+            val label = when (next) {
+                true -> "Always remember position"
+                false -> "Never remember position"
+                null -> "Follow global setting"
+            }
+            _messages.tryEmit("${track.displayTitle}: $label")
+        }
+    }
+
+    // --- Power Preferences ---
+    fun setMinTrackDurationSec(seconds: Int) {
+        viewModelScope.launch {
+            preferencesRepo.setMinTrackDurationSec(seconds)
+            _messages.tryEmit(if (seconds == 0) "Showing all track lengths" else "Hiding clips under ${seconds}s")
+        }
+    }
+
+    fun excludeFolder(folderPath: String, folderName: String) {
+        viewModelScope.launch {
+            preferencesRepo.addExcludedFolder(folderPath)
+            if (_selectedFolderPath.value == folderPath) _selectedFolderPath.value = null
+            _messages.tryEmit("Hidden folder \"$folderName\"")
+        }
+    }
+
+    fun restoreExcludedFolder(folderPath: String) {
+        viewModelScope.launch {
+            preferencesRepo.removeExcludedFolder(folderPath)
+            _messages.tryEmit("Folder restored")
+        }
+    }
+
+    fun setRememberPositionMode(mode: String) {
+        viewModelScope.launch { preferencesRepo.setRememberPositionMode(mode) }
+    }
+
+    fun setFadeDurationMs(ms: Int) {
+        viewModelScope.launch {
+            preferencesRepo.setFadeDurationMs(ms)
+            playbackController.setPowerPreferences(fadeDurationMs = ms)
+            _messages.tryEmit(if (ms == 0) "Fade disabled" else "Fade set to ${ms}ms")
+        }
+    }
+
+    fun setHeadsetActions(doubleClick: String, tripleClick: String) {
+        viewModelScope.launch {
+            preferencesRepo.setHeadsetActions(doubleClick, tripleClick)
+            playbackController.setPowerPreferences(headsetDoubleClick = doubleClick, headsetTripleClick = tripleClick)
+        }
+    }
+
+    fun setPlayerActionOrder(orderCsv: String) {
+        viewModelScope.launch { preferencesRepo.setPlayerActionOrder(orderCsv) }
+    }
+
+    fun setBottomTabConfig(orderCsv: String, hiddenTabs: Set<String>) {
+        viewModelScope.launch { preferencesRepo.setBottomTabConfig(orderCsv, hiddenTabs) }
+    }
+
+    fun setNotificationCustomActions(actionsCsv: String) {
+        viewModelScope.launch {
+            preferencesRepo.setNotificationCustomActions(actionsCsv)
+            playbackController.setPowerPreferences(notificationActionsCsv = actionsCsv)
+        }
+    }
+
+    fun setWidgetConfig(extraAction: String, showQueueName: Boolean) {
+        viewModelScope.launch {
+            preferencesRepo.setWidgetConfig(extraAction, showQueueName)
+            playbackController.setPowerPreferences(
+                widgetExtraAction = extraAction,
+                widgetShowQueueName = showQueueName,
+                queueName = uiState.value.activeQueue?.queue?.name ?: ""
+            )
+        }
+    }
+
+    // --- Backup & M3U ---
+    fun exportFullBackup(context: Context, destinationUri: Uri) {
+        viewModelScope.launch {
+            val prefs = uiState.value.preferences
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val json = repository.exportBackupJson(prefs)
+                    context.contentResolver.openOutputStream(destinationUri)?.bufferedWriter()?.use {
+                        it.write(json)
+                    } ?: error("Cannot write backup")
+                }.isSuccess
+            }
+            _messages.tryEmit(if (ok) "Backup exported successfully" else "Could not export backup")
+        }
+    }
+
+    suspend fun parseBackupFromUri(context: Context, sourceUri: Uri): Result<BeatzBackupPayload> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val raw = context.contentResolver.openInputStream(sourceUri)?.bufferedReader()?.use { it.readText() }
+                    ?: error("Could not read file")
+                BeatzBackupManager.parseBackupJson(raw).getOrThrow()
+            }
+        }
+
+    fun restoreBackup(payload: BeatzBackupPayload, replaceExisting: Boolean) {
+        viewModelScope.launch {
+            val summary = withContext(Dispatchers.IO) {
+                repository.restoreBackup(payload, replaceExisting)
+            }
+            payload.prefsJson?.let { p ->
+                if (p.has("minTrackDurationSec")) preferencesRepo.setMinTrackDurationSec(p.optInt("minTrackDurationSec"))
+                if (p.has("rememberPositionMode")) preferencesRepo.setRememberPositionMode(p.optString("rememberPositionMode"))
+                if (p.has("fadeDurationMs")) preferencesRepo.setFadeDurationMs(p.optInt("fadeDurationMs"))
+                if (p.has("headsetDoubleClickAction") && p.has("headsetTripleClickAction")) {
+                    preferencesRepo.setHeadsetActions(p.optString("headsetDoubleClickAction"), p.optString("headsetTripleClickAction"))
+                }
+                if (p.has("playerActionOrder")) preferencesRepo.setPlayerActionOrder(p.optString("playerActionOrder"))
+                if (p.has("bottomTabOrder")) {
+                    val hidden = mutableSetOf<String>()
+                    p.optJSONArray("hiddenBottomTabs")?.let { arr ->
+                        for (i in 0 until arr.length()) hidden += arr.optString(i)
+                    }
+                    preferencesRepo.setBottomTabConfig(p.optString("bottomTabOrder"), hidden)
+                }
+                if (p.has("notificationCustomActions")) preferencesRepo.setNotificationCustomActions(p.optString("notificationCustomActions"))
+                if (p.has("widgetExtraAction")) {
+                    preferencesRepo.setWidgetConfig(p.optString("widgetExtraAction"), p.optBoolean("widgetShowQueueName", true))
+                }
+                if (p.has("excludedFolders")) {
+                    val ex = mutableSetOf<String>()
+                    p.optJSONArray("excludedFolders")?.let { arr ->
+                        for (i in 0 until arr.length()) ex += arr.optString(i)
+                    }
+                    preferencesRepo.setExcludedFolders(ex)
+                }
+            }
+            syncActiveQueueToPlayer(autoPlay = false)
+            _messages.tryEmit(summary)
+        }
+    }
+
+    fun exportPlaylistAsM3u(context: Context, playlist: PlaylistWithTracks, destinationUri: Uri) {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val text = M3uPlaylistCodec.exportToM3u(playlist.playlist.name, playlist.tracks)
+                    context.contentResolver.openOutputStream(destinationUri)?.bufferedWriter()?.use {
+                        it.write(text)
+                    } ?: error("Cannot write M3U")
+                }.isSuccess
+            }
+            _messages.tryEmit(if (ok) "Exported \"${playlist.playlist.name}.m3u\"" else "Could not export M3U")
+        }
+    }
+
+    fun importM3uPlaylist(context: Context, sourceUri: Uri) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val raw = context.contentResolver.openInputStream(sourceUri)?.bufferedReader()?.use { it.readText() }
+                        ?: error("Cannot read M3U")
+                    val fallbackName = sourceUri.lastPathSegment?.substringAfterLast('/') ?: "Imported Playlist"
+                    val library = repository.allTracks.first()
+                    M3uPlaylistCodec.parseAndMatch(raw, fallbackName, library)
+                }
+            }
+            result.onSuccess { match ->
+                if (match.matchedTrackIds.isEmpty()) {
+                    _messages.tryEmit("No matching library tracks found in M3U")
+                } else {
+                    val pId = repository.createPlaylist(match.playlistName)
+                    repository.addTracksToPlaylist(pId, match.matchedTrackIds)
+                    val missNote = if (match.unmatchedCount > 0) " (${match.unmatchedCount} unmatched)" else ""
+                    _messages.tryEmit("Imported \"${match.playlistName}\" • ${match.matchedTrackIds.size} tracks$missNote")
+                }
+            }.onFailure {
+                _messages.tryEmit("Could not import M3U playlist")
+            }
+        }
+    }
+
     fun saveActivePositionNow() {
-        val activeId = uiState.value.activeQueueId
+        val state = uiState.value
+        val activeId = state.activeQueueId
         if (activeId > 0L) {
             val idx = playbackController.currentMediaItemIndex()
             val pos = playbackController.currentPositionMs()
+            val track = state.currentTrack
             viewModelScope.launch {
                 repository.saveQueuePlaybackState(activeId, idx, pos)
+                if (track != null && shouldRememberPosition(track, state.preferences.rememberPositionMode)) {
+                    repository.saveTrackPosition(track.id, pos, state.effectiveDurationMs)
+                }
             }
         }
     }

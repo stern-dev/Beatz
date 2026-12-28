@@ -1,8 +1,12 @@
 package com.example.ui
 
 import android.Manifest
+import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -36,6 +40,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MusicNote
@@ -44,6 +49,8 @@ import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -66,6 +73,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -73,6 +81,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,32 +94,44 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.analytics.WrapAnalytics
+import com.example.data.analytics.WrapPeriodType
+import com.example.data.local.PlayerQuickAction
 import com.example.data.local.PlaylistWithTracks
 import com.example.data.local.QueueWithTracks
+import com.example.data.local.SmartPlaylistEntity
 import com.example.data.local.TrackEntity
 import com.example.data.local.TrackSortOption
 import com.example.data.lyrics.LrcParser
+import com.example.data.power.BeatzBackupPayload
+import com.example.data.power.DuplicateFinder
+import com.example.data.power.DuplicateGroup
 import com.example.data.repository.BeatzRepository
+import com.example.ui.components.AudioDetailsDialog
 import com.example.ui.components.BatchEditTagsDialog
 import com.example.ui.components.BookmarksDialog
 import com.example.ui.components.ConfirmDeleteTracksDialog
+import com.example.ui.components.DuplicatesFinderDialog
 import com.example.ui.components.EditInfoDialog
 import com.example.ui.components.EditLyricsDialog
 import com.example.ui.components.EqualizerDialog
+import com.example.ui.components.MergeQueueDialog
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.NowPlayingEmptyState
 import com.example.ui.components.NowPlayingTabContent
 import com.example.ui.components.PlaylistPickerDialog
+import com.example.ui.components.QueueHistoryDialog
 import com.example.ui.components.QueuePickerDialog
+import com.example.ui.components.RestoreBackupDialog
 import com.example.ui.components.SleepTimerDialog
+import com.example.ui.components.SmartPlaylistBuilderDialog
 import com.example.ui.components.TextPromptDialog
 import com.example.ui.screens.AllSongsScreen
 import com.example.ui.screens.BeatzStatsSummary
 import com.example.ui.screens.FoldersScreen
-import com.example.data.analytics.WrapAnalytics
-import com.example.data.analytics.WrapPeriodType
 import com.example.ui.screens.PlaylistsScreen
 import com.example.ui.screens.QueuesScreen
+import com.example.ui.screens.SettingsPowerSections
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.WrapScreen
 import com.example.ui.theme.AppTheme
@@ -120,14 +141,24 @@ import com.example.ui.theme.glassBarColor
 import com.example.ui.theme.glassBorderOnly
 import com.example.ui.theme.glassDialogColor
 import com.example.ui.theme.glassDividerColor
+import kotlinx.coroutines.launch
+
+private data class DuplicatesDialogState(
+    val title: String,
+    val groups: List<DuplicateGroup>,
+    val isQueue: Boolean
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BeatzApp(viewModel: BeatzViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val playHistory by viewModel.playHistory.collectAsStateWithLifecycle()
+    val smartPlaylists by viewModel.smartPlaylists.collectAsStateWithLifecycle()
+    val queueSnapshots by viewModel.queueSnapshots.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
     // Modal states
     var showEqDialog by remember { mutableStateOf(false) }
@@ -138,6 +169,7 @@ fun BeatzApp(viewModel: BeatzViewModel) {
     var showSettings by remember { mutableStateOf(false) }
     var showWrap by remember { mutableStateOf(false) }
     var editingTrack by remember { mutableStateOf<TrackEntity?>(null) }
+    var fileInfoTrack by remember { mutableStateOf<TrackEntity?>(null) }
     var queuePickerTrack by remember { mutableStateOf<TrackEntity?>(null) }
     var playlistPickerTrack by remember { mutableStateOf<TrackEntity?>(null) }
     var bulkQueuePickerTracks by remember { mutableStateOf<List<TrackEntity>?>(null) }
@@ -148,6 +180,13 @@ fun BeatzApp(viewModel: BeatzViewModel) {
     var renamingQueue by remember { mutableStateOf<QueueWithTracks?>(null) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var renamingPlaylist by remember { mutableStateOf<PlaylistWithTracks?>(null) }
+    var showSmartBuilder by remember { mutableStateOf(false) }
+    var editingSmartPlaylist by remember { mutableStateOf<SmartPlaylistEntity?>(null) }
+    var showQueueHistory by remember { mutableStateOf(false) }
+    var mergingQueue by remember { mutableStateOf<QueueWithTracks?>(null) }
+    var duplicatesDialogState by remember { mutableStateOf<DuplicatesDialogState?>(null) }
+    var pendingRestorePayload by remember { mutableStateOf<BeatzBackupPayload?>(null) }
+    var pendingM3uPlaylist by remember { mutableStateOf<PlaylistWithTracks?>(null) }
 
     // SAF Pickers (Zero broad storage permissions required!)
     val folderPickerLauncher = rememberLauncherForActivityResult(
@@ -162,14 +201,114 @@ fun BeatzApp(viewModel: BeatzViewModel) {
         if (uris.isNotEmpty()) viewModel.importFiles(uris)
     }
 
+    val backupExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) viewModel.exportFullBackup(context, uri)
+    }
+
+    val backupRestoreLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val parsed = viewModel.parseBackupFromUri(context, uri)
+                parsed.onSuccess { payload ->
+                    pendingRestorePayload = payload
+                }.onFailure { err ->
+                    snackbarHostState.showSnackbar(err.message ?: "Invalid backup file")
+                }
+            }
+        }
+    }
+
+    val m3uExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("audio/x-mpegurl")
+    ) { uri ->
+        val playlist = pendingM3uPlaylist
+        pendingM3uPlaylist = null
+        if (uri != null && playlist != null) {
+            viewModel.exportPlaylistAsM3u(context, playlist, uri)
+        }
+    }
+
+    val m3uImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importM3uPlaylist(context, uri)
+    }
+
+    var showAudioPermRationale by remember { mutableStateOf(false) }
+    var audioPermissionGranted by remember { mutableStateOf(viewModel.hasAudioReadPermission()) }
+
     // Android 13+ notification permission for media playback controls
     val notificationPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { /* Gracefully continue playback whether granted or denied */ }
 
+    val audioPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        audioPermissionGranted = granted
+        if (granted) {
+            viewModel.scanDeviceMusic()
+        } else {
+            val activity = context as? Activity
+            val perm = viewModel.requiredAudioPermission()
+            val permanentlyDenied = activity != null && !activity.shouldShowRequestPermissionRationale(perm)
+            scope.launch {
+                val res = snackbarHostState.showSnackbar(
+                    message = if (permanentlyDenied) {
+                        "Audio permission disabled. Enable it in Settings or use Add Audio Files."
+                    } else {
+                        "Audio permission denied. You can still use Add Audio Files."
+                    },
+                    actionLabel = if (permanentlyDenied) "Settings" else "Add Files",
+                    duration = SnackbarDuration.Long
+                )
+                if (res == SnackbarResult.ActionPerformed) {
+                    if (permanentlyDenied) {
+                        runCatching {
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.fromParts("package", context.packageName, null)
+                                )
+                            )
+                        }
+                    } else {
+                        filePickerLauncher.launch(arrayOf("audio/*", "application/ogg", "application/x-flac"))
+                    }
+                }
+            }
+        }
+    }
+
+    val startScanDeviceMusic: () -> Unit = {
+        if (viewModel.hasAudioReadPermission()) {
+            audioPermissionGranted = true
+            viewModel.scanDeviceMusic()
+        } else {
+            showAudioPermRationale = true
+        }
+    }
+
     LaunchedEffect(Unit) {
         viewModel.messages.collect { message ->
             snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.undoNotice.collect { notice ->
+            val result = snackbarHostState.showSnackbar(
+                message = notice,
+                actionLabel = "Undo",
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                viewModel.undoLastQueueChange()
+            }
         }
     }
 
@@ -212,6 +351,22 @@ fun BeatzApp(viewModel: BeatzViewModel) {
     val activeQueueName = state.activeQueue?.queue?.name ?: "Main"
     val lyricsTrackIds = remember(state.lyricsByTrackId) {
         state.lyricsByTrackId.filterValues { it.isNotBlank() }.keys
+    }
+    val visibleTabs = remember(state.preferences.bottomTabOrder, state.preferences.hiddenBottomTabs) {
+        val ordered = state.preferences.bottomTabOrder.split(",").mapNotNull { token ->
+            BeatzTab.entries.firstOrNull { it.name == token.trim() }
+        }.distinct()
+        val fullOrder = ordered + BeatzTab.entries.filterNot { it in ordered }
+        val filtered = fullOrder.filterNot { it.name in state.preferences.hiddenBottomTabs }
+        if (filtered.size >= 2) filtered else fullOrder.take(2)
+    }
+    LaunchedEffect(visibleTabs, state.activeTab) {
+        if (state.activeTab !in visibleTabs && visibleTabs.isNotEmpty()) {
+            viewModel.selectTab(visibleTabs.first())
+        }
+    }
+    val playerQuickActions = remember(state.preferences.playerActionOrder) {
+        PlayerQuickAction.parseList(state.preferences.playerActionOrder)
     }
 
     val glass = LocalGlassStyle.current
@@ -291,7 +446,23 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                                         onOpenEditInfo = { editingTrack = current },
                                         onOpenEditLyrics = { showEditLyrics = true },
                                         onJumpToQueueIndex = viewModel::playQueueItemAt,
-                                        onRemoveQueueTrack = viewModel::removeTrackFromQueue
+                                        onRemoveQueueTrack = viewModel::removeTrackFromQueue,
+                                        quickActions = playerQuickActions,
+                                        onNudgeLoopStart = viewModel::nudgeLoopStart,
+                                        onNudgeLoopEnd = viewModel::nudgeLoopEnd,
+                                        onCycleSpeed = {
+                                            val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+                                            val curIdx = speeds.indexOfFirst { kotlin.math.abs(it - state.preferences.playbackSpeed) < 0.05f }
+                                            val next = speeds[(curIdx + 1) % speeds.size]
+                                            viewModel.setPlaybackSpeed(next)
+                                        },
+                                        skipIntervalSeconds = state.preferences.skipIntervalSeconds,
+                                        repeatOneTargetCount = state.preferences.repeatOneTargetCount,
+                                        onJumpToAlbum = viewModel::jumpToAlbum,
+                                        onJumpToArtist = viewModel::jumpToArtist,
+                                        onJumpToFolder = viewModel::jumpToFolder,
+                                        onOpenFileInfo = { fileInfoTrack = current },
+                                        onSetRepeatOneCount = viewModel::setRepeatOneTargetCount
                                     )
                                 } else {
                                     NowPlayingEmptyState(
@@ -321,7 +492,25 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                                 onAddToPlaylist = { playlistPickerTrack = it },
                                 onImportFolder = launchFolderPicker,
                                 onImportFiles = launchFilePicker,
-                                onLoadDemoTracks = viewModel::loadDemoTracks
+                                onLoadDemoTracks = viewModel::loadDemoTracks,
+                                onSaveAsPlaylist = { q -> viewModel.saveQueueAsPlaylist(q.queue.id) },
+                                onCloneQueue = { q -> viewModel.cloneQueue(q.queue.id) },
+                                onMergeQueueClick = { q -> mergingQueue = q },
+                                onFindDuplicatesClick = { q ->
+                                    val groups = DuplicateFinder.findDuplicates(q.tracks)
+                                    duplicatesDialogState = DuplicatesDialogState(
+                                        title = "Duplicates in ${q.queue.name}",
+                                        groups = groups,
+                                        isQueue = true
+                                    )
+                                },
+                                onOpenHistoryClick = { showQueueHistory = true },
+                                onSortQueue = { q, opt -> viewModel.sortQueuePermanently(q.queue.id, opt) },
+                                compactListMode = state.preferences.compactListMode,
+                                onJumpToAlbum = viewModel::jumpToAlbum,
+                                onJumpToArtist = viewModel::jumpToArtist,
+                                onJumpToFolder = viewModel::jumpToFolder,
+                                onOpenFileInfo = { fileInfoTrack = it }
                             )
 
                             BeatzTab.FOLDERS -> FoldersScreen(
@@ -349,7 +538,16 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                                 onBulkDeleteTracks = { deleteConfirmTracks = it },
                                 onToggleFavorite = viewModel::toggleFavorite,
                                 onEditInfo = { editingTrack = it },
-                                onDeleteTrack = { deleteConfirmTracks = listOf(it) }
+                                onDeleteTrack = { deleteConfirmTracks = listOf(it) },
+                                onExcludeFolder = { folder ->
+                                    viewModel.excludeFolder(folder.folderPath, folder.folderName)
+                                },
+                                hasAudioPermission = audioPermissionGranted,
+                                onScanDeviceMusic = startScanDeviceMusic,
+                                compactListMode = state.preferences.compactListMode,
+                                onJumpToAlbum = viewModel::jumpToAlbum,
+                                onJumpToArtist = viewModel::jumpToArtist,
+                                onOpenFileInfo = { fileInfoTrack = it }
                             )
 
                             BeatzTab.SONGS -> AllSongsScreen(
@@ -384,7 +582,13 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                                 onEditInfo = { editingTrack = it },
                                 onDeleteTrack = { deleteConfirmTracks = listOf(it) },
                                 onImportFiles = launchFilePicker,
-                                onLoadDemoTracks = viewModel::loadDemoTracks
+                                onLoadDemoTracks = viewModel::loadDemoTracks,
+                                compactListMode = state.preferences.compactListMode,
+                                onToggleCompactList = viewModel::toggleCompactListMode,
+                                onJumpToAlbum = viewModel::jumpToAlbum,
+                                onJumpToArtist = viewModel::jumpToArtist,
+                                onJumpToFolder = viewModel::jumpToFolder,
+                                onOpenFileInfo = { fileInfoTrack = it }
                             )
 
                             BeatzTab.PLAYLISTS -> {
@@ -427,7 +631,33 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                                     onToggleFavorite = viewModel::toggleFavorite,
                                     onEditInfo = { editingTrack = it },
                                     wrapSubtitle = wrapSubtitle,
-                                    onOpenWrap = { showWrap = true }
+                                    onOpenWrap = { showWrap = true },
+                                    smartPlaylists = smartPlaylists,
+                                    allLibraryTracks = state.allTracks,
+                                    onMoveTrackInPlaylist = viewModel::moveTrackInPlaylist,
+                                    onExportPlaylistM3u = { playlist ->
+                                        pendingM3uPlaylist = playlist
+                                        val safeName = playlist.playlist.name
+                                            .replace(Regex("[^a-zA-Z0-9._ -]"), "_")
+                                            .trim()
+                                            .ifEmpty { "playlist" }
+                                        m3uExportLauncher.launch("$safeName.m3u8")
+                                    },
+                                    onCreateSmartPlaylistClick = {
+                                        editingSmartPlaylist = null
+                                        showSmartBuilder = true
+                                    },
+                                    onEditSmartPlaylistClick = { sp ->
+                                        editingSmartPlaylist = sp
+                                        showSmartBuilder = true
+                                    },
+                                    onDeleteSmartPlaylist = viewModel::deleteSmartPlaylist,
+                                    onSortPlaylist = { p, opt -> viewModel.sortPlaylistPermanently(p.playlist.id, opt) },
+                                    compactListMode = state.preferences.compactListMode,
+                                    onJumpToAlbum = viewModel::jumpToAlbum,
+                                    onJumpToArtist = viewModel::jumpToArtist,
+                                    onJumpToFolder = viewModel::jumpToFolder,
+                                    onOpenFileInfo = { fileInfoTrack = it }
                                 )
                             }
                         }
@@ -493,8 +723,11 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
-                                        text = if (state.sleepTimer.stopAfterCurrentTrack) "End"
-                                        else LrcParser.formatDuration(state.sleepTimer.remainingSeconds * 1000L),
+                                        text = when {
+                                            state.sleepTimer.stopAfterCurrentTrack -> "End"
+                                            state.sleepTimer.remainingTracks > 0 -> "${state.sleepTimer.remainingTracks}T"
+                                            else -> LrcParser.formatDuration(state.sleepTimer.remainingSeconds * 1000L)
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary
                                     )
@@ -544,7 +777,15 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                                 modifier = Modifier.glassBorderOnly(RoundedCornerShape(4.dp))
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text("Import Folder (+ .lrc)") },
+                                    text = { Text("Scan Device Music") },
+                                    leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
+                                    onClick = {
+                                        showImportMenu = false
+                                        startScanDeviceMusic()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Pick Subfolder (+ .lrc)") },
                                     leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null) },
                                     onClick = {
                                         showImportMenu = false
@@ -624,7 +865,7 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                             containerColor = glassBarColor(MaterialTheme.colorScheme.surface),
                             tonalElevation = 0.dp
                         ) {
-                            BeatzTab.entries.forEach { tab ->
+                            visibleTabs.forEach { tab ->
                                 val selected = state.activeTab == tab
                                 NavigationBarItem(
                                     selected = selected,
@@ -670,7 +911,7 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                             .navigationBarsPadding()
                     ) {
                         Spacer(modifier = Modifier.size(12.dp))
-                        BeatzTab.entries.forEach { tab ->
+                        visibleTabs.forEach { tab ->
                             val selected = state.activeTab == tab
                             NavigationRailItem(
                                 selected = selected,
@@ -786,7 +1027,42 @@ fun BeatzApp(viewModel: BeatzViewModel) {
             onImportFiles = launchFilePicker,
             onLoadDemoTracks = viewModel::loadDemoTracks,
             onOpenWrap = { showWrap = true },
-            onDismiss = { showSettings = false }
+            hasAudioPermission = audioPermissionGranted,
+            onScanDeviceMusic = startScanDeviceMusic,
+            onDismiss = { showSettings = false },
+            powerSectionsContent = {
+                SettingsPowerSections(
+                    prefs = state.preferences,
+                    onSetRememberPositionMode = viewModel::setRememberPositionMode,
+                    onSetFadeDurationMs = viewModel::setFadeDurationMs,
+                    onSetHeadsetActions = viewModel::setHeadsetActions,
+                    onSetMinTrackDurationSec = viewModel::setMinTrackDurationSec,
+                    onRestoreExcludedFolder = viewModel::restoreExcludedFolder,
+                    onFindLibraryDuplicates = {
+                        val groups = DuplicateFinder.findDuplicates(state.allTracks)
+                        duplicatesDialogState = DuplicatesDialogState(
+                            title = "Library Duplicates",
+                            groups = groups,
+                            isQueue = false
+                        )
+                    },
+                    onExportBackup = { backupExportLauncher.launch("beatz_backup.json") },
+                    onRestoreBackup = {
+                        backupRestoreLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    },
+                    onImportM3u = {
+                        m3uImportLauncher.launch(
+                            arrayOf("audio/x-mpegurl", "audio/mpegurl", "application/vnd.apple.mpegurl", "text/plain", "*/*")
+                        )
+                    },
+                    onSetPlayerActionOrder = viewModel::setPlayerActionOrder,
+                    onSetBottomTabConfig = viewModel::setBottomTabConfig,
+                    onSetNotificationCustomActions = viewModel::setNotificationCustomActions,
+                    onSetWidgetConfig = viewModel::setWidgetConfig,
+                    onSetSkipIntervalSec = viewModel::setSkipIntervalSeconds,
+                    onToggleCompactListMode = viewModel::toggleCompactListMode
+                )
+            }
         )
     }
 
@@ -814,7 +1090,11 @@ fun BeatzApp(viewModel: BeatzViewModel) {
             onBassBoostChange = viewModel::setBassBoostStrength,
             onVirtualizerChange = viewModel::setVirtualizerStrength,
             onLoudnessChange = viewModel::setLoudnessGainMb,
-            onDismiss = { showEqDialog = false }
+            onDismiss = { showEqDialog = false },
+            preampDb = state.preferences.preampDb,
+            audioBalance = state.preferences.audioBalance,
+            monoAudioEnabled = state.preferences.monoAudioEnabled,
+            onAudioPrecisionChange = viewModel::setAudioPrecision
         )
     }
 
@@ -837,7 +1117,17 @@ fun BeatzApp(viewModel: BeatzViewModel) {
             onSelectMinutes = viewModel::setSleepTimerMinutes,
             onSelectEndOfTrack = viewModel::setSleepAfterCurrentTrack,
             onCancel = viewModel::cancelSleepTimer,
-            onDismiss = { showSleepDialog = false }
+            onDismiss = { showSleepDialog = false },
+            onSelectTracks = viewModel::setSleepAfterTracks,
+            onToggleFadeOut = viewModel::toggleSleepFadeOut
+        )
+    }
+
+    fileInfoTrack?.let { track ->
+        val latest = state.allTracks.firstOrNull { it.id == track.id } ?: track
+        AudioDetailsDialog(
+            track = latest,
+            onDismiss = { fileInfoTrack = null }
         )
     }
 
@@ -846,6 +1136,9 @@ fun BeatzApp(viewModel: BeatzViewModel) {
         EditInfoDialog(
             track = latestTrack,
             onSave = { t, a, al -> viewModel.saveTrackInfo(latestTrack.id, t, a, al) },
+            onSaveExtended = { t, a, al, g, y, tn, aa ->
+                viewModel.saveTrackInfo(latestTrack.id, t, a, al, g, y, tn, aa)
+            },
             onPickCoverArt = { uri -> viewModel.updateTrackCoverArt(latestTrack.id, uri) },
             onDismiss = { editingTrack = null }
         )
@@ -904,6 +1197,9 @@ fun BeatzApp(viewModel: BeatzViewModel) {
             onSave = { artist, album ->
                 viewModel.batchUpdateTrackTags(tracks.map { it.id }, artist, album)
             },
+            onSaveExtended = { artist, album, genre, year, albumArtist ->
+                viewModel.batchUpdateTrackTags(tracks.map { it.id }, artist, album, genre, year, albumArtist)
+            },
             onDismiss = { batchEditTracks = null }
         )
     }
@@ -956,6 +1252,111 @@ fun BeatzApp(viewModel: BeatzViewModel) {
             confirmLabel = "Rename",
             onConfirm = { newName -> viewModel.renamePlaylist(target.playlist.id, newName) },
             onDismiss = { renamingPlaylist = null }
+        )
+    }
+
+    if (showSmartBuilder) {
+        val editing = editingSmartPlaylist
+        SmartPlaylistBuilderDialog(
+            initial = editing,
+            onSave = { name, rulesJson, matchAll ->
+                if (editing == null) {
+                    viewModel.createSmartPlaylist(name, rulesJson, matchAll)
+                } else {
+                    viewModel.updateSmartPlaylist(editing.id, name, rulesJson, matchAll)
+                }
+                showSmartBuilder = false
+                editingSmartPlaylist = null
+            },
+            onDismiss = {
+                showSmartBuilder = false
+                editingSmartPlaylist = null
+            }
+        )
+    }
+
+    duplicatesDialogState?.let { dupState ->
+        DuplicatesFinderDialog(
+            title = dupState.title,
+            groups = dupState.groups,
+            onRemoveExtrasFromLibrary = { extras ->
+                viewModel.deleteTracks(extras)
+            },
+            onRemoveQueueDuplicates = if (dupState.isQueue) {
+                { viewModel.removeDuplicatesFromActiveQueue() }
+            } else null,
+            onDismiss = { duplicatesDialogState = null }
+        )
+    }
+
+    if (showQueueHistory) {
+        QueueHistoryDialog(
+            snapshots = queueSnapshots,
+            onRestore = { snap -> viewModel.restoreQueueSnapshot(snap) },
+            onDismiss = { showQueueHistory = false }
+        )
+    }
+
+    mergingQueue?.let { source ->
+        val others = state.queues.filter { it.queue.id != source.queue.id }
+        MergeQueueDialog(
+            sourceQueue = source,
+            otherQueues = others,
+            onMergeInto = { targetId -> viewModel.mergeQueueInto(source.queue.id, targetId) },
+            onDismiss = { mergingQueue = null }
+        )
+    }
+
+    pendingRestorePayload?.let { payload ->
+        RestoreBackupDialog(
+            payload = payload,
+            onRestore = { replaceExisting ->
+                viewModel.restoreBackup(payload, replaceExisting)
+                pendingRestorePayload = null
+            },
+            onDismiss = { pendingRestorePayload = null }
+        )
+    }
+
+    if (showAudioPermRationale) {
+        AlertDialog(
+            onDismissRequest = { showAudioPermRationale = false },
+            containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainerHigh),
+            modifier = Modifier.glassBorderOnly(RoundedCornerShape(24.dp)),
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.FolderOpen,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = { Text("Allow Music & Audio Access") },
+            text = {
+                Text(
+                    text = "Android blocks the standard folder picker from accessing Downloads and root storage. Granting audio access lets Beatz scan all music folders offline right on your device—nothing is ever uploaded. To auto-match .lrc lyric files, you can still pick an allowed subfolder anytime.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showAudioPermRationale = false
+                        audioPermLauncher.launch(viewModel.requiredAudioPermission())
+                    },
+                    modifier = Modifier.testTag("audio_permission_continue_button")
+                ) {
+                    Text("Allow & Scan")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showAudioPermRationale = false },
+                    modifier = Modifier.testTag("audio_permission_cancel_button")
+                ) {
+                    Text("Not Now")
+                }
+            }
         )
     }
 }

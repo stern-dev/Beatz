@@ -199,10 +199,123 @@ interface BeatzDao {
     @Query("DELETE FROM track_bookmarks WHERE id = :bookmarkId")
     suspend fun deleteBookmarkById(bookmarkId: Long)
 
+    // --- Extended Tags & Position Memory ---
+    @Query(
+        """
+        UPDATE tracks SET
+            overrideTitle = :title,
+            overrideArtist = :artist,
+            overrideAlbum = :album,
+            overrideGenre = :genre,
+            overrideYear = :year,
+            overrideTrackNumber = :trackNumber,
+            overrideAlbumArtist = :albumArtist
+        WHERE id = :trackId
+        """
+    )
+    suspend fun updateTrackExtendedOverrides(
+        trackId: Long,
+        title: String?,
+        artist: String?,
+        album: String?,
+        genre: String?,
+        year: Int?,
+        trackNumber: Int?,
+        albumArtist: String?
+    )
+
+    @Query("UPDATE tracks SET overrideGenre = :genre WHERE id IN (:trackIds)")
+    suspend fun batchUpdateGenre(trackIds: List<Long>, genre: String)
+
+    @Query("UPDATE tracks SET overrideYear = :year WHERE id IN (:trackIds)")
+    suspend fun batchUpdateYear(trackIds: List<Long>, year: Int)
+
+    @Query("UPDATE tracks SET overrideAlbumArtist = :albumArtist WHERE id IN (:trackIds)")
+    suspend fun batchUpdateAlbumArtist(trackIds: List<Long>, albumArtist: String)
+
+    @Query("UPDATE tracks SET savedPositionMs = :positionMs WHERE id = :trackId")
+    suspend fun updateTrackSavedPosition(trackId: Long, positionMs: Long)
+
+    @Query("UPDATE tracks SET rememberPositionOverride = :override WHERE id = :trackId")
+    suspend fun setTrackRememberPositionOverride(trackId: Long, override: Boolean?)
+
+    @Query("UPDATE tracks SET isFavorite = :isFavorite, playCount = :playCount, lastPlayedAt = :lastPlayedAt, savedPositionMs = :savedPositionMs, rememberPositionOverride = :rememberOverride WHERE id = :trackId")
+    suspend fun restoreTrackState(
+        trackId: Long,
+        isFavorite: Boolean,
+        playCount: Int,
+        lastPlayedAt: Long,
+        savedPositionMs: Long,
+        rememberOverride: Boolean?
+    )
+
     // --- Play History (Monthly / Yearly Wrap) ---
     @Query("SELECT * FROM play_history ORDER BY playedAt DESC")
     fun observeAllPlayHistory(): Flow<List<PlayHistoryEntity>>
 
+    @Query("SELECT * FROM play_history ORDER BY playedAt DESC")
+    suspend fun getAllPlayHistoryOnce(): List<PlayHistoryEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPlayHistory(entry: PlayHistoryEntity)
+
+    @Query("DELETE FROM play_history")
+    suspend fun clearAllPlayHistory()
+
+    // --- Smart Playlists ---
+    @Query("SELECT * FROM smart_playlists ORDER BY createdAt ASC, id ASC")
+    fun observeAllSmartPlaylists(): Flow<List<SmartPlaylistEntity>>
+
+    @Query("SELECT * FROM smart_playlists ORDER BY createdAt ASC, id ASC")
+    suspend fun getAllSmartPlaylistsOnce(): List<SmartPlaylistEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSmartPlaylist(entity: SmartPlaylistEntity): Long
+
+    @Query("UPDATE smart_playlists SET name = :name, rulesJson = :rulesJson, matchAll = :matchAll WHERE id = :id")
+    suspend fun updateSmartPlaylist(id: Long, name: String, rulesJson: String, matchAll: Boolean)
+
+    @Query("DELETE FROM smart_playlists WHERE id = :id")
+    suspend fun deleteSmartPlaylistById(id: Long)
+
+    @Query("DELETE FROM smart_playlists")
+    suspend fun clearAllSmartPlaylists()
+
+    // --- Queue Undo Snapshots ---
+    @Query("SELECT * FROM queue_snapshots ORDER BY createdAt DESC LIMIT 12")
+    fun observeQueueSnapshots(): Flow<List<QueueSnapshotEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertQueueSnapshot(snapshot: QueueSnapshotEntity): Long
+
+    @Query("DELETE FROM queue_snapshots WHERE id NOT IN (SELECT id FROM queue_snapshots ORDER BY createdAt DESC LIMIT 10)")
+    suspend fun pruneQueueSnapshots()
+
+    @Query("DELETE FROM queue_snapshots WHERE id = :id")
+    suspend fun deleteQueueSnapshotById(id: Long)
+
+    @Query("DELETE FROM queue_snapshots")
+    suspend fun clearQueueSnapshots()
+
+    // --- Backup Helpers ---
+    @Query("SELECT * FROM playlists ORDER BY createdAt ASC, id ASC")
+    suspend fun getAllPlaylistsOnce(): List<PlaylistEntity>
+
+    @Query("SELECT * FROM lyrics")
+    suspend fun getAllLyricsOnce(): List<LyricEntity>
+
+    @Query("SELECT * FROM track_bookmarks ORDER BY trackId ASC, positionMs ASC")
+    suspend fun getAllBookmarksOnce(): List<TrackBookmarkEntity>
+
+    @Query("DELETE FROM playlists")
+    suspend fun clearAllPlaylists()
+
+    @Query("DELETE FROM queues")
+    suspend fun clearAllQueues()
+
+    @Query("DELETE FROM lyrics")
+    suspend fun clearAllLyrics()
+
+    @Query("DELETE FROM track_bookmarks")
+    suspend fun clearAllBookmarks()
 }

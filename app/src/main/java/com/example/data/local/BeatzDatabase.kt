@@ -16,9 +16,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PlaylistTrackEntity::class,
         LyricEntity::class,
         TrackBookmarkEntity::class,
-        PlayHistoryEntity::class
+        PlayHistoryEntity::class,
+        SmartPlaylistEntity::class,
+        QueueSnapshotEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class BeatzDatabase : RoomDatabase() {
@@ -85,6 +87,47 @@ abstract class BeatzDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tracks ADD COLUMN genre TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE tracks ADD COLUMN year INTEGER")
+                db.execSQL("ALTER TABLE tracks ADD COLUMN trackNumber INTEGER")
+                db.execSQL("ALTER TABLE tracks ADD COLUMN albumArtist TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE tracks ADD COLUMN overrideGenre TEXT")
+                db.execSQL("ALTER TABLE tracks ADD COLUMN overrideYear INTEGER")
+                db.execSQL("ALTER TABLE tracks ADD COLUMN overrideTrackNumber INTEGER")
+                db.execSQL("ALTER TABLE tracks ADD COLUMN overrideAlbumArtist TEXT")
+                db.execSQL("ALTER TABLE tracks ADD COLUMN savedPositionMs INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE tracks ADD COLUMN rememberPositionOverride INTEGER")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `smart_playlists` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `rulesJson` TEXT NOT NULL,
+                        `matchAll` INTEGER NOT NULL DEFAULT 1,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `queue_snapshots` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `queueId` INTEGER NOT NULL,
+                        `queueName` TEXT NOT NULL,
+                        `reason` TEXT NOT NULL,
+                        `trackIdsCsv` TEXT NOT NULL,
+                        `activeTrackIndex` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_queue_snapshots_createdAt` ON `queue_snapshots` (`createdAt`)")
+            }
+        }
+
         fun getInstance(context: Context): BeatzDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -92,7 +135,7 @@ abstract class BeatzDatabase : RoomDatabase() {
                     BeatzDatabase::class.java,
                     "beatz_offline.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { instance = it }

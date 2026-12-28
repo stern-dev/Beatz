@@ -27,12 +27,24 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.zIndex
+import com.example.data.local.SmartPlaylistEntity
+import com.example.data.power.SmartPlaylistEngine
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -54,6 +66,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.automirrored.filled.Sort
+import com.example.data.local.CollectionSortOption
 import com.example.data.local.PlaylistWithTracks
 import com.example.data.local.SmartPlaylistType
 import com.example.data.local.TrackEntity
@@ -88,9 +102,112 @@ fun PlaylistsScreen(
     onToggleFavorite: (TrackEntity) -> Unit,
     onEditInfo: (TrackEntity) -> Unit,
     wrapSubtitle: String = "View your monthly & yearly listening stats",
-    onOpenWrap: () -> Unit = {}
+    onOpenWrap: () -> Unit = {},
+    smartPlaylists: List<SmartPlaylistEntity> = emptyList(),
+    allLibraryTracks: List<TrackEntity> = emptyList(),
+    onMoveTrackInPlaylist: (Long, Int, Int) -> Unit = { _, _, _ -> },
+    onExportPlaylistM3u: (PlaylistWithTracks) -> Unit = {},
+    onCreateSmartPlaylistClick: () -> Unit = {},
+    onEditSmartPlaylistClick: (SmartPlaylistEntity) -> Unit = {},
+    onDeleteSmartPlaylist: (Long) -> Unit = {},
+    onSortPlaylist: (PlaylistWithTracks, CollectionSortOption) -> Unit = { _, _ -> },
+    compactListMode: Boolean = false,
+    onJumpToAlbum: (String) -> Unit = {},
+    onJumpToArtist: (String) -> Unit = {},
+    onJumpToFolder: (String) -> Unit = {},
+    onOpenFileInfo: (TrackEntity) -> Unit = {}
 ) {
+    var activeCustomSmartId by remember { mutableStateOf<Long?>(null) }
+    val activeCustomSmart = activeCustomSmartId?.let { id -> smartPlaylists.firstOrNull { it.id == id } }
     val activePlaylist = selectedPlaylistId?.let { id -> playlists.firstOrNull { it.playlist.id == id } }
+
+    if (activeCustomSmart != null) {
+        val smartTracks = remember(activeCustomSmart, allLibraryTracks, lyricsTrackIds) {
+            SmartPlaylistEngine.evaluate(activeCustomSmart, allLibraryTracks, lyricsTrackIds)
+        }
+        BackHandler { activeCustomSmartId = null }
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { activeCustomSmartId = null }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to playlists")
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = activeCustomSmart.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${smartTracks.size} track(s) • Rule list",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = { onEditSmartPlaylistClick(activeCustomSmart) }) {
+                    Icon(Icons.Default.Edit, contentDescription = "Edit rules", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(
+                    onClick = { onPlayTracksNow(smartTracks, 0) },
+                    enabled = smartTracks.isNotEmpty()
+                ) {
+                    Icon(
+                        Icons.Default.PlayArrow,
+                        contentDescription = "Play smart list",
+                        tint = if (smartTracks.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                    )
+                }
+            }
+            HorizontalDivider(color = glassDividerColor())
+            if (smartTracks.isEmpty()) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text("No tracks match these rules", style = MaterialTheme.typography.titleMedium)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Tap the edit icon above to adjust your rules.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 16.dp)
+                ) {
+                    itemsIndexed(smartTracks, key = { idx, t -> "csmart_${idx}_${t.id}" }) { index, track ->
+                        TrackRow(
+                            track = track,
+                            isActive = track.id == currentTrackId,
+                            isPlaying = track.id == currentTrackId && isPlaying,
+                            hasSyncedLyrics = track.id in lyricsTrackIds,
+                            compact = compactListMode,
+                            onClick = { onPlayTracksNow(smartTracks, index) },
+                            onToggleFavorite = { onToggleFavorite(track) },
+                            onEditInfo = { onEditInfo(track) },
+                            onJumpToAlbum = { onJumpToAlbum(track.displayAlbum) },
+                            onJumpToArtist = { onJumpToArtist(track.displayArtist) },
+                            onJumpToFolder = { onJumpToFolder(track.folderPath) },
+                            onOpenFileInfo = { onOpenFileInfo(track) }
+                        )
+                        HorizontalDivider(
+                            color = glassDividerColor(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                            modifier = Modifier.padding(start = if (compactListMode) 62.dp else 74.dp)
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
 
     if (selectedSmartPlaylist != null) {
         val smartTracks = when (selectedSmartPlaylist) {
@@ -178,13 +295,18 @@ fun PlaylistsScreen(
                             isActive = track.id == currentTrackId,
                             isPlaying = track.id == currentTrackId && isPlaying,
                             hasSyncedLyrics = track.id in lyricsTrackIds,
+                            compact = compactListMode,
                             onClick = { onPlayTracksNow(smartTracks, index) },
                             onToggleFavorite = { onToggleFavorite(track) },
-                            onEditInfo = { onEditInfo(track) }
+                            onEditInfo = { onEditInfo(track) },
+                            onJumpToAlbum = { onJumpToAlbum(track.displayAlbum) },
+                            onJumpToArtist = { onJumpToArtist(track.displayArtist) },
+                            onJumpToFolder = { onJumpToFolder(track.folderPath) },
+                            onOpenFileInfo = { onOpenFileInfo(track) }
                         )
                         HorizontalDivider(
                             color = glassDividerColor(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                            modifier = Modifier.padding(start = 74.dp)
+                            modifier = Modifier.padding(start = if (compactListMode) 62.dp else 74.dp)
                         )
                     }
                 }
@@ -194,7 +316,16 @@ fun PlaylistsScreen(
     }
 
     if (activePlaylist != null) {
-        BackHandler { onOpenPlaylist(null) }
+        var reorderMode by remember(activePlaylist.playlist.id) { mutableStateOf(false) }
+        var sortMenuExpanded by remember(activePlaylist.playlist.id) { mutableStateOf(false) }
+        var draggingIndex by remember { mutableStateOf<Int?>(null) }
+        var dragAccumulatedY by remember { mutableFloatStateOf(0f) }
+        val rowHeightPx = with(LocalDensity.current) { 64.dp.toPx() }
+        val haptics = LocalHapticFeedback.current
+
+        BackHandler {
+            if (reorderMode) reorderMode = false else onOpenPlaylist(null)
+        }
 
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
@@ -213,11 +344,52 @@ fun PlaylistsScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    val reorderHint = if (reorderMode) " • Drag to reorder" else ""
                     Text(
-                        text = "${activePlaylist.tracks.size} track(s)",
+                        text = "${activePlaylist.tracks.size} track(s)$reorderHint",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (reorderMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+                if (activePlaylist.tracks.size > 1) {
+                    Box {
+                        IconButton(
+                            onClick = { sortMenuExpanded = true },
+                            modifier = Modifier.testTag("playlist_sort_button")
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Sort,
+                                contentDescription = "Sort playlist permanently",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = sortMenuExpanded,
+                            onDismissRequest = { sortMenuExpanded = false },
+                            containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainerHigh),
+                            modifier = Modifier.glassBorderOnly(RoundedCornerShape(4.dp))
+                        ) {
+                            CollectionSortOption.entries.forEach { opt ->
+                                DropdownMenuItem(
+                                    text = { Text(opt.label) },
+                                    onClick = {
+                                        sortMenuExpanded = false
+                                        onSortPlaylist(activePlaylist, opt)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    IconButton(
+                        onClick = { reorderMode = !reorderMode },
+                        modifier = Modifier.testTag("playlist_toggle_reorder_button")
+                    ) {
+                        Icon(
+                            Icons.Default.SwapVert,
+                            contentDescription = "Reorder playlist",
+                            tint = if (reorderMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
                 IconButton(onClick = { onQueuePlaylist(activePlaylist) }) {
                     Icon(
@@ -262,19 +434,76 @@ fun PlaylistsScreen(
                     contentPadding = PaddingValues(bottom = 16.dp)
                 ) {
                     itemsIndexed(activePlaylist.tracks, key = { idx, t -> "${idx}_${t.id}" }) { index, track ->
-                        TrackRow(
-                            track = track,
-                            isActive = track.id == currentTrackId,
-                            isPlaying = track.id == currentTrackId && isPlaying,
-                            hasSyncedLyrics = track.id in lyricsTrackIds,
-                            onClick = { onPlayTracksNow(activePlaylist.tracks, index) },
-                            onToggleFavorite = { onToggleFavorite(track) },
-                            onEditInfo = { onEditInfo(track) },
-                            onRemove = { onRemoveFromPlaylist(activePlaylist.playlist.id, index) }
-                        )
+                        val isDragging = draggingIndex == index
+                        val dragMod = if (reorderMode) {
+                            Modifier.pointerInput(activePlaylist.tracks.size, index) {
+                                detectVerticalDragGestures(
+                                    onDragStart = {
+                                        draggingIndex = index
+                                        dragAccumulatedY = 0f
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    },
+                                    onVerticalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        dragAccumulatedY += dragAmount
+                                        val cur = draggingIndex ?: return@detectVerticalDragGestures
+                                        if (dragAccumulatedY > rowHeightPx * 0.65f && cur < activePlaylist.tracks.lastIndex) {
+                                            onMoveTrackInPlaylist(activePlaylist.playlist.id, cur, cur + 1)
+                                            draggingIndex = cur + 1
+                                            dragAccumulatedY -= rowHeightPx
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        } else if (dragAccumulatedY < -rowHeightPx * 0.65f && cur > 0) {
+                                            onMoveTrackInPlaylist(activePlaylist.playlist.id, cur, cur - 1)
+                                            draggingIndex = cur - 1
+                                            dragAccumulatedY += rowHeightPx
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        draggingIndex = null
+                                        dragAccumulatedY = 0f
+                                    },
+                                    onDragCancel = {
+                                        draggingIndex = null
+                                        dragAccumulatedY = 0f
+                                    }
+                                )
+                            }
+                        } else Modifier
+                        Box(
+                            modifier = Modifier
+                                .zIndex(if (isDragging) 1f else 0f)
+                                .graphicsLayer {
+                                    translationY = if (isDragging) dragAccumulatedY else 0f
+                                    scaleX = if (isDragging) 1.02f else 1f
+                                    scaleY = if (isDragging) 1.02f else 1f
+                                }
+                        ) {
+                            TrackRow(
+                                track = track,
+                                isActive = track.id == currentTrackId,
+                                isPlaying = track.id == currentTrackId && isPlaying,
+                                hasSyncedLyrics = track.id in lyricsTrackIds,
+                                compact = compactListMode,
+                                showReorderControls = reorderMode,
+                                canMoveUp = index > 0,
+                                canMoveDown = index < activePlaylist.tracks.lastIndex,
+                                dragHandleModifier = dragMod,
+                                onMoveUp = { onMoveTrackInPlaylist(activePlaylist.playlist.id, index, index - 1) },
+                                onMoveDown = { onMoveTrackInPlaylist(activePlaylist.playlist.id, index, index + 1) },
+                                onClick = { if (!reorderMode) onPlayTracksNow(activePlaylist.tracks, index) },
+                                onToggleFavorite = { onToggleFavorite(track) },
+                                onEditInfo = { onEditInfo(track) },
+                                onRemove = { onRemoveFromPlaylist(activePlaylist.playlist.id, index) },
+                                onJumpToAlbum = { onJumpToAlbum(track.displayAlbum) },
+                                onJumpToArtist = { onJumpToArtist(track.displayArtist) },
+                                onJumpToFolder = { onJumpToFolder(track.folderPath) },
+                                onOpenFileInfo = { onOpenFileInfo(track) }
+                            )
+                        }
                         HorizontalDivider(
                             color = glassDividerColor(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                            modifier = Modifier.padding(start = 74.dp)
+                            modifier = Modifier.padding(start = if (compactListMode) 62.dp else 74.dp)
                         )
                     }
                 }
@@ -426,6 +655,88 @@ fun PlaylistsScreen(
                 }
 
                 item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "RULE-BASED SMART LISTS (${smartPlaylists.size})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        androidx.compose.material3.TextButton(
+                            onClick = onCreateSmartPlaylistClick,
+                            modifier = Modifier.testTag("create_smart_list_button")
+                        ) {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("New Rule")
+                        }
+                    }
+                }
+
+                items(smartPlaylists, key = { "rule_${it.id}" }) { sp ->
+                    var spMenu by remember { mutableStateOf(false) }
+                    val matchCount = remember(sp, allLibraryTracks, lyricsTrackIds) {
+                        SmartPlaylistEngine.evaluate(sp, allLibraryTracks, lyricsTrackIds).size
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .glassPanel(
+                                shape = RoundedCornerShape(12.dp),
+                                fallbackColor = MaterialTheme.colorScheme.surfaceContainer,
+                                fallbackBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                            )
+                            .clickable { activeCustomSmartId = sp.id }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(sp.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    text = "$matchCount match(es) • ${if (sp.matchAll) "Match all" else "Match any"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Box {
+                                IconButton(onClick = { spMenu = true }) {
+                                    Icon(Icons.Default.MoreVert, contentDescription = "Smart list options")
+                                }
+                                DropdownMenu(
+                                    expanded = spMenu,
+                                    onDismissRequest = { spMenu = false },
+                                    containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    modifier = Modifier.glassBorderOnly(RoundedCornerShape(4.dp))
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Edit Rules") },
+                                        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                                        onClick = { spMenu = false; onEditSmartPlaylistClick(sp) }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                                        leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                                        onClick = { spMenu = false; onDeleteSmartPlaylist(sp.id) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
                     Text(
                         text = "YOUR PLAYLISTS",
                         style = MaterialTheme.typography.labelSmall,
@@ -547,6 +858,24 @@ fun PlaylistsScreen(
                                             onClick = {
                                                 menuOpen = false
                                                 onQueuePlaylist(p)
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Shuffle Track Order") },
+                                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null) },
+                                            enabled = p.tracks.size > 1,
+                                            onClick = {
+                                                menuOpen = false
+                                                onSortPlaylist(p, CollectionSortOption.SHUFFLE)
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Export as M3U") },
+                                            leadingIcon = { Icon(Icons.Default.FileDownload, contentDescription = null) },
+                                            enabled = p.tracks.isNotEmpty(),
+                                            onClick = {
+                                                menuOpen = false
+                                                onExportPlaylistM3u(p)
                                             }
                                         )
                                         DropdownMenuItem(

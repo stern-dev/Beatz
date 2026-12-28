@@ -21,13 +21,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SwapVert
@@ -68,6 +72,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import com.example.R
+import androidx.compose.material.icons.automirrored.filled.Sort
+import com.example.data.local.CollectionSortOption
 import com.example.data.local.QueueWithTracks
 import com.example.data.local.TrackEntity
 import com.example.data.lyrics.LrcParser
@@ -100,11 +106,23 @@ fun QueuesScreen(
     onAddToPlaylist: (TrackEntity) -> Unit,
     onImportFolder: () -> Unit,
     onImportFiles: () -> Unit,
-    onLoadDemoTracks: () -> Unit
+    onLoadDemoTracks: () -> Unit,
+    onSaveAsPlaylist: (QueueWithTracks) -> Unit = {},
+    onCloneQueue: (QueueWithTracks) -> Unit = {},
+    onMergeQueueClick: (QueueWithTracks) -> Unit = {},
+    onFindDuplicatesClick: (QueueWithTracks) -> Unit = {},
+    onOpenHistoryClick: () -> Unit = {},
+    onSortQueue: (QueueWithTracks, CollectionSortOption) -> Unit = { _, _ -> },
+    compactListMode: Boolean = false,
+    onJumpToAlbum: (String) -> Unit = {},
+    onJumpToArtist: (String) -> Unit = {},
+    onJumpToFolder: (String) -> Unit = {},
+    onOpenFileInfo: (TrackEntity) -> Unit = {}
 ) {
     val activeQueue = queues.firstOrNull { it.queue.id == activeQueueId } ?: queues.firstOrNull()
     var reorderMode by remember { mutableStateOf(false) }
     var queueMenuExpanded by remember { mutableStateOf(false) }
+    var sortMenuExpanded by remember { mutableStateOf(false) }
 
     // Live drag-and-drop state
     var draggingIndex by remember { mutableStateOf<Int?>(null) }
@@ -266,6 +284,61 @@ fun QueuesScreen(
                             }
                         )
                         DropdownMenuItem(
+                            text = { Text("Save as Playlist") },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null) },
+                            enabled = activeQueue.tracks.isNotEmpty(),
+                            onClick = {
+                                queueMenuExpanded = false
+                                onSaveAsPlaylist(activeQueue)
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Clone Queue") },
+                            leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                            onClick = {
+                                queueMenuExpanded = false
+                                onCloneQueue(activeQueue)
+                            }
+                        )
+                        if (queues.size > 1) {
+                            DropdownMenuItem(
+                                text = { Text("Merge into Queue…") },
+                                leadingIcon = { Icon(Icons.Default.MergeType, contentDescription = null) },
+                                enabled = activeQueue.tracks.isNotEmpty(),
+                                onClick = {
+                                    queueMenuExpanded = false
+                                    onMergeQueueClick(activeQueue)
+                                }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Find Duplicates") },
+                            leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                            enabled = activeQueue.tracks.size > 1,
+                            onClick = {
+                                queueMenuExpanded = false
+                                onFindDuplicatesClick(activeQueue)
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Queue Undo History") },
+                            leadingIcon = { Icon(Icons.Default.History, contentDescription = null) },
+                            onClick = {
+                                queueMenuExpanded = false
+                                onOpenHistoryClick()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Sort Queue Permanently…") },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null) },
+                            enabled = activeQueue.tracks.size > 1,
+                            onClick = {
+                                queueMenuExpanded = false
+                                sortMenuExpanded = true
+                            }
+                        )
+                        HorizontalDivider(color = glassDividerColor())
+                        DropdownMenuItem(
                             text = { Text("Clear Tracks") },
                             leadingIcon = { Icon(Icons.Default.DeleteSweep, contentDescription = null) },
                             enabled = activeQueue.tracks.isNotEmpty(),
@@ -283,6 +356,22 @@ fun QueuesScreen(
                                 onClick = {
                                     queueMenuExpanded = false
                                     onDeleteQueue(activeQueue.queue.id)
+                                }
+                            )
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = sortMenuExpanded,
+                        onDismissRequest = { sortMenuExpanded = false },
+                        containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainerHigh),
+                        modifier = Modifier.glassBorderOnly(RoundedCornerShape(4.dp))
+                    ) {
+                        CollectionSortOption.entries.forEach { opt ->
+                            DropdownMenuItem(
+                                text = { Text(opt.label) },
+                                onClick = {
+                                    sortMenuExpanded = false
+                                    onSortQueue(activeQueue, opt)
                                 }
                             )
                         }
@@ -420,6 +509,11 @@ fun QueuesScreen(
                         onAddToPlaylist = { onAddToPlaylist(track) },
                         onToggleFavorite = { onToggleFavorite(track) },
                         onEditInfo = { onEditInfo(track) },
+                        compact = compactListMode,
+                        onJumpToAlbum = { onJumpToAlbum(track.displayAlbum) },
+                        onJumpToArtist = { onJumpToArtist(track.displayArtist) },
+                        onJumpToFolder = { onJumpToFolder(track.folderPath) },
+                        onOpenFileInfo = { onOpenFileInfo(track) },
                         modifier = Modifier
                             .zIndex(if (isDraggingThis) 10f else 0f)
                             .graphicsLayer {
@@ -429,7 +523,7 @@ fun QueuesScreen(
                     )
                     HorizontalDivider(
                         color = glassDividerColor(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                        modifier = Modifier.padding(start = 74.dp)
+                        modifier = Modifier.padding(start = if (compactListMode) 62.dp else 74.dp)
                     )
                 }
             }

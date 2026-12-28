@@ -49,7 +49,29 @@
             android:text="Tap to open library"
             android:textColor="#8B949E"
             android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/widget_queue_label"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Main Queue"
+            android:textColor="#5CE1A8"
+            android:textSize="10sp"
+            android:visibility="gone" />
     </LinearLayout>
+
+    <ImageButton
+        android:id="@+id/widget_extra_action"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:background="@android:color/transparent"
+        android:contentDescription="Quick action"
+        android:padding="7dp"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_action_fav"
+        android:visibility="gone" />
 
     <ImageButton
         android:id="@+id/widget_prev"

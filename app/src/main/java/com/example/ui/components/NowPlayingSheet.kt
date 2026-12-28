@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -42,22 +43,34 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Forward30
+import androidx.compose.material.icons.filled.Forward5
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Replay30
+import androidx.compose.material.icons.filled.Replay5
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -97,6 +110,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.local.PlayerQuickAction
 import com.example.data.local.RepeatModeOption
 import com.example.data.local.TrackBookmarkEntity
 import com.example.data.local.TrackEntity
@@ -156,10 +170,22 @@ fun NowPlayingTabContent(
     onOpenEditInfo: () -> Unit,
     onOpenEditLyrics: () -> Unit,
     onJumpToQueueIndex: (Int) -> Unit,
-    onRemoveQueueTrack: (Int) -> Unit
+    onRemoveQueueTrack: (Int) -> Unit,
+    quickActions: List<PlayerQuickAction> = PlayerQuickAction.DEFAULT_ORDER,
+    onNudgeLoopStart: (Long) -> Unit = {},
+    onNudgeLoopEnd: (Long) -> Unit = {},
+    onCycleSpeed: () -> Unit = {},
+    skipIntervalSeconds: Int = 10,
+    repeatOneTargetCount: Int = 0,
+    onJumpToAlbum: (String) -> Unit = {},
+    onJumpToArtist: (String) -> Unit = {},
+    onJumpToFolder: (String) -> Unit = {},
+    onOpenFileInfo: () -> Unit = {},
+    onSetRepeatOneCount: (Int) -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Player, 1 = Lyrics
     var showUpNextSheet by remember { mutableStateOf(false) }
+    var headerMenuExpanded by remember { mutableStateOf(false) }
     var shareQuoteText by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -276,6 +302,73 @@ fun NowPlayingTabContent(
                             modifier = Modifier.size(22.dp)
                         )
                     }
+                    Box {
+                        IconButton(
+                            onClick = { headerMenuExpanded = true },
+                            modifier = Modifier.testTag("now_playing_more_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "More track actions",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = headerMenuExpanded,
+                            onDismissRequest = { headerMenuExpanded = false },
+                            containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainerHigh),
+                            modifier = Modifier.glassBorderOnly(RoundedCornerShape(12.dp))
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Jump to Album") },
+                                leadingIcon = { Icon(Icons.Default.Album, contentDescription = null) },
+                                onClick = {
+                                    headerMenuExpanded = false
+                                    onJumpToAlbum(track.displayAlbum)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Jump to Artist") },
+                                leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
+                                onClick = {
+                                    headerMenuExpanded = false
+                                    onJumpToArtist(track.displayArtist)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Jump to Folder") },
+                                leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null) },
+                                onClick = {
+                                    headerMenuExpanded = false
+                                    onJumpToFolder(track.folderPath)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("File Info") },
+                                leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
+                                onClick = {
+                                    headerMenuExpanded = false
+                                    onOpenFileInfo()
+                                }
+                            )
+                            HorizontalDivider(color = glassDividerColor())
+                            listOf(0 to "Repeat One: Continuous", 2 to "Repeat One: 2×", 3 to "Repeat One: 3×", 5 to "Repeat One: 5×").forEach { (count, label) ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (repeatOneTargetCount == count) "✓ $label" else label,
+                                            color = if (repeatOneTargetCount == count) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
+                                    onClick = {
+                                        headerMenuExpanded = false
+                                        onSetRepeatOneCount(count)
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -334,7 +427,8 @@ fun NowPlayingTabContent(
                                     vinylStyle = vinylArtworkStyle,
                                     isPlaying = isPlaying,
                                     onSwipeNext = onNext,
-                                    onSwipePrevious = onPrevious
+                                    onSwipePrevious = onPrevious,
+                                    onSwipeUpQueue = { showUpNextSheet = true }
                                 )
 
                                 Spacer(modifier = Modifier.height(if (tightLayout) 8.dp else 14.dp))
@@ -470,6 +564,21 @@ fun NowPlayingTabContent(
                     )
                 }
 
+                if (loopStartMs != null && loopEndMs != null) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        LoopNudgePill("A -1s") { onNudgeLoopStart(-1_000L) }
+                        LoopNudgePill("A +1s") { onNudgeLoopStart(1_000L) }
+                        Spacer(modifier = Modifier.width(4.dp))
+                        LoopNudgePill("B -1s") { onNudgeLoopEnd(-1_000L) }
+                        LoopNudgePill("B +1s") { onNudgeLoopEnd(1_000L) }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(6.dp))
 
                 // Primary transport controls with -10s / +10s
@@ -493,12 +602,25 @@ fun NowPlayingTabContent(
                         onClick = onSeekBack10,
                         modifier = Modifier.testTag("np_replay10_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Replay10,
-                            contentDescription = "Back 10 seconds",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(26.dp)
-                        )
+                        if (skipIntervalSeconds == 5 || skipIntervalSeconds == 10 || skipIntervalSeconds == 30) {
+                            Icon(
+                                imageVector = when (skipIntervalSeconds) {
+                                    5 -> Icons.Default.Replay5
+                                    30 -> Icons.Default.Replay30
+                                    else -> Icons.Default.Replay10
+                                },
+                                contentDescription = "Back $skipIntervalSeconds seconds",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        } else {
+                            Text(
+                                text = "-${skipIntervalSeconds}s",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                     IconButton(
                         onClick = onPrevious,
@@ -547,62 +669,119 @@ fun NowPlayingTabContent(
                         onClick = onSeekForward10,
                         modifier = Modifier.testTag("np_forward10_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Forward10,
-                            contentDescription = "Forward 10 seconds",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(26.dp)
-                        )
+                        if (skipIntervalSeconds == 5 || skipIntervalSeconds == 10 || skipIntervalSeconds == 30) {
+                            Icon(
+                                imageVector = when (skipIntervalSeconds) {
+                                    5 -> Icons.Default.Forward5
+                                    30 -> Icons.Default.Forward30
+                                    else -> Icons.Default.Forward10
+                                },
+                                contentDescription = "Forward $skipIntervalSeconds seconds",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        } else {
+                            Text(
+                                text = "+${skipIntervalSeconds}s",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                    IconButton(
-                        onClick = onCycleRepeat,
-                        modifier = Modifier.testTag("np_repeat_button")
-                    ) {
-                        Icon(
-                            imageVector = if (repeatMode == RepeatModeOption.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
-                            contentDescription = "Repeat: ${repeatMode.label}",
-                            tint = if (repeatMode != RepeatModeOption.OFF) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(22.dp)
-                        )
+                    Box(contentAlignment = Alignment.TopEnd) {
+                        IconButton(
+                            onClick = onCycleRepeat,
+                            modifier = Modifier.testTag("np_repeat_button")
+                        ) {
+                            Icon(
+                                imageVector = if (repeatMode == RepeatModeOption.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                                contentDescription = "Repeat: ${repeatMode.label}",
+                                tint = if (repeatMode != RepeatModeOption.OFF) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        if (repeatMode == RepeatModeOption.ONE && repeatOneTargetCount > 0) {
+                            Text(
+                                text = "${repeatOneTargetCount}×",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(top = 6.dp, end = 4.dp)
+                            )
+                        }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Focused bottom action trio: Bookmarks, A-B Loop & Up Next
+                // Customizable quick action strip (up to 4 actions configured in Settings)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    UtilityChipButton(
-                        icon = if (bookmarks.isNotEmpty()) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                        label = if (bookmarks.isNotEmpty()) "Marks (${bookmarks.size})" else "Marks",
-                        active = bookmarks.isNotEmpty(),
-                        onClick = onOpenBookmarks,
-                        modifier = Modifier.testTag("np_bookmarks_button")
-                    )
-                    val abChipText = when {
-                        loopStartMs == null -> "A-B"
-                        loopEndMs == null -> "Set B"
-                        else -> "A-B ON"
+                    quickActions.take(4).forEach { action ->
+                        when (action) {
+                            PlayerQuickAction.BOOKMARKS -> UtilityChipButton(
+                                icon = if (bookmarks.isNotEmpty()) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                label = if (bookmarks.isNotEmpty()) "Marks (${bookmarks.size})" else "Marks",
+                                active = bookmarks.isNotEmpty(),
+                                onClick = onOpenBookmarks,
+                                modifier = Modifier.testTag("np_bookmarks_button")
+                            )
+                            PlayerQuickAction.AB_LOOP -> {
+                                val abChipText = when {
+                                    loopStartMs == null -> "A-B"
+                                    loopEndMs == null -> "Set B"
+                                    else -> "A-B ON"
+                                }
+                                UtilityChipButton(
+                                    icon = Icons.Default.Repeat,
+                                    label = abChipText,
+                                    active = loopStartMs != null,
+                                    onClick = onCycleAbLoop,
+                                    modifier = Modifier.testTag("np_ab_loop_button")
+                                )
+                            }
+                            PlayerQuickAction.UP_NEXT -> UtilityChipButton(
+                                icon = Icons.AutoMirrored.Filled.QueueMusic,
+                                label = "Up Next",
+                                active = showUpNextSheet,
+                                onClick = { showUpNextSheet = true },
+                                modifier = Modifier.testTag("np_up_next_button")
+                            )
+                            PlayerQuickAction.SPEED -> UtilityChipButton(
+                                icon = Icons.Default.GraphicEq,
+                                label = "${playbackSpeed}x",
+                                active = playbackSpeed != 1.0f,
+                                onClick = onCycleSpeed,
+                                modifier = Modifier.testTag("np_speed_button")
+                            )
+                            PlayerQuickAction.FAVORITE -> UtilityChipButton(
+                                icon = if (track.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                label = if (track.isFavorite) "Liked" else "Like",
+                                active = track.isFavorite,
+                                onClick = onToggleFavorite,
+                                modifier = Modifier.testTag("np_quick_fav_button")
+                            )
+                            PlayerQuickAction.SHARE_LYRICS -> UtilityChipButton(
+                                icon = Icons.Default.Share,
+                                label = "Quote",
+                                active = false,
+                                onClick = {
+                                    val quote = lyrics.getOrNull(activeLyricIndex)?.text
+                                        ?: lyrics.firstOrNull()?.text
+                                        ?: track.displayTitle
+                                    shareQuoteText = quote
+                                },
+                                modifier = Modifier.testTag("np_quick_share_button")
+                            )
+                        }
                     }
-                    UtilityChipButton(
-                        icon = Icons.Default.Repeat,
-                        label = abChipText,
-                        active = loopStartMs != null,
-                        onClick = onCycleAbLoop,
-                        modifier = Modifier.testTag("np_ab_loop_button")
-                    )
-                    UtilityChipButton(
-                        icon = Icons.AutoMirrored.Filled.QueueMusic,
-                        label = "Up Next",
-                        active = showUpNextSheet,
-                        onClick = { showUpNextSheet = true },
-                        modifier = Modifier.testTag("np_up_next_button")
-                    )
                 }
         }
     }
@@ -877,13 +1056,16 @@ private fun SwipeableAlbumArtwork(
     vinylStyle: Boolean = false,
     isPlaying: Boolean = false,
     onSwipeNext: () -> Unit,
-    onSwipePrevious: () -> Unit
+    onSwipePrevious: () -> Unit,
+    onSwipeUpQueue: () -> Unit = {}
 ) {
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val offsetX = remember { Animatable(0f) }
+    val offsetY = remember { Animatable(0f) }
     val thresholdPx = with(density) { 80.dp.toPx() }
+    val upThresholdPx = with(density) { 70.dp.toPx() }
     val exitShiftPx = with(density) { 260.dp.toPx() }
     var discAngle by remember { mutableFloatStateOf(0f) }
 
@@ -947,6 +1129,35 @@ private fun SwipeableAlbumArtwork(
                     }
                 )
             }
+            .pointerInput(track.id) {
+                var triggered = false
+                detectVerticalDragGestures(
+                    onDragStart = { triggered = false },
+                    onVerticalDrag = { change, dragAmount ->
+                        val nextY = (offsetY.value + dragAmount).coerceIn(-120.dp.toPx(), 16.dp.toPx())
+                        if (nextY < 0f || offsetY.value < 0f) {
+                            change.consume()
+                            scope.launch { offsetY.snapTo(nextY) }
+                            if (!triggered && nextY <= -upThresholdPx) {
+                                triggered = true
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        }
+                    },
+                    onDragCancel = {
+                        scope.launch {
+                            offsetY.animateTo(0f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium))
+                        }
+                    },
+                    onDragEnd = {
+                        val openQueue = offsetY.value <= -upThresholdPx
+                        scope.launch {
+                            offsetY.animateTo(0f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium))
+                        }
+                        if (openQueue) onSwipeUpQueue()
+                    }
+                )
+            }
             .testTag("np_swipeable_artwork")
     ) {
         if (vinylStyle) {
@@ -956,6 +1167,7 @@ private fun SwipeableAlbumArtwork(
                     .size(artworkSize)
                     .graphicsLayer {
                         translationX = offsetX.value
+                        translationY = offsetY.value * 0.65f
                         rotationZ = discAngle + (offsetX.value / thresholdPx) * 4.5f
                         alpha = (1f - (abs(offsetX.value) / (exitShiftPx * 1.4f))).coerceIn(0.45f, 1f)
                     }
@@ -1040,6 +1252,7 @@ private fun SwipeableAlbumArtwork(
                 cornerRadius = 18.dp,
                 modifier = Modifier.graphicsLayer {
                     translationX = offsetX.value
+                    translationY = offsetY.value * 0.65f
                     rotationZ = (offsetX.value / thresholdPx) * 4.5f
                     alpha = (1f - (abs(offsetX.value) / (exitShiftPx * 1.4f))).coerceIn(0.45f, 1f)
                 }
@@ -1413,3 +1626,31 @@ private fun UtilityChipButton(
         }
     }
 }
+
+@Composable
+private fun LoopNudgePill(
+    label: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .height(34.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 10.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+    }
+}
+
