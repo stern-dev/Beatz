@@ -109,10 +109,10 @@ fun buildGlassStyle(
             sheenBottom = colorScheme.surfaceContainer,
             barFill = colorScheme.surface,
             dialogFill = colorScheme.surfaceContainer,
-            borderTopLeft = colorScheme.outlineVariant,
-            borderMid = colorScheme.outlineVariant,
-            borderBottomRight = colorScheme.outlineVariant,
-            dividerColor = colorScheme.outlineVariant,
+            borderTopLeft = colorScheme.outlineVariant.copy(alpha = 0.25f),
+            borderMid = colorScheme.outlineVariant.copy(alpha = 0.12f),
+            borderBottomRight = colorScheme.outlineVariant.copy(alpha = 0.20f),
+            dividerColor = colorScheme.outlineVariant.copy(alpha = 0.28f),
             orbPrimary = Color.Transparent,
             orbSecondary = Color.Transparent,
             orbTertiary = Color.Transparent
@@ -131,10 +131,10 @@ fun buildGlassStyle(
             sheenBottom = Color(0xFF0A0D12).copy(alpha = 0.52f),
             barFill = Color.Black.copy(alpha = 0.66f),
             dialogFill = Color(0xFF11151C).copy(alpha = 0.90f),
-            borderTopLeft = Color.White.copy(alpha = 0.24f),
-            borderMid = Color.White.copy(alpha = 0.08f),
-            borderBottomRight = colorScheme.primary.copy(alpha = 0.26f),
-            dividerColor = Color.White.copy(alpha = 0.11f),
+            borderTopLeft = Color.White.copy(alpha = 0.14f),
+            borderMid = Color.White.copy(alpha = 0.04f),
+            borderBottomRight = colorScheme.primary.copy(alpha = 0.16f),
+            dividerColor = Color.White.copy(alpha = 0.05f),
             orbPrimary = colorScheme.primary.copy(alpha = 0.20f),
             orbSecondary = colorScheme.secondary.copy(alpha = 0.14f),
             orbTertiary = colorScheme.tertiary.copy(alpha = 0.11f)
@@ -151,10 +151,10 @@ fun buildGlassStyle(
             sheenBottom = colorScheme.surfaceContainer.copy(alpha = 0.52f),
             barFill = colorScheme.surface.copy(alpha = 0.64f),
             dialogFill = colorScheme.surfaceContainer.copy(alpha = 0.88f),
-            borderTopLeft = Color.White.copy(alpha = 0.24f),
-            borderMid = colorScheme.outline.copy(alpha = 0.16f),
-            borderBottomRight = colorScheme.primary.copy(alpha = 0.22f),
-            dividerColor = Color.White.copy(alpha = 0.11f),
+            borderTopLeft = Color.White.copy(alpha = 0.14f),
+            borderMid = colorScheme.outline.copy(alpha = 0.08f),
+            borderBottomRight = colorScheme.primary.copy(alpha = 0.14f),
+            dividerColor = Color.White.copy(alpha = 0.05f),
             orbPrimary = colorScheme.primary.copy(alpha = 0.26f),
             orbSecondary = colorScheme.secondary.copy(alpha = 0.18f),
             orbTertiary = colorScheme.tertiary.copy(alpha = 0.15f)
@@ -171,10 +171,10 @@ fun buildGlassStyle(
             sheenBottom = colorScheme.surfaceContainerLow.copy(alpha = 0.68f),
             barFill = Color.White.copy(alpha = 0.74f),
             dialogFill = Color.White.copy(alpha = 0.92f),
-            borderTopLeft = Color.White.copy(alpha = 0.92f),
-            borderMid = colorScheme.outline.copy(alpha = 0.24f),
-            borderBottomRight = colorScheme.primary.copy(alpha = 0.22f),
-            dividerColor = colorScheme.onSurface.copy(alpha = 0.09f),
+            borderTopLeft = Color.White.copy(alpha = 0.65f),
+            borderMid = colorScheme.outline.copy(alpha = 0.10f),
+            borderBottomRight = colorScheme.primary.copy(alpha = 0.12f),
+            dividerColor = colorScheme.onSurface.copy(alpha = 0.05f),
             orbPrimary = colorScheme.primary.copy(alpha = 0.18f),
             orbSecondary = colorScheme.secondary.copy(alpha = 0.13f),
             orbTertiary = colorScheme.tertiary.copy(alpha = 0.12f)
@@ -200,7 +200,6 @@ fun Modifier.glassPanel(
         this
             .clip(shape)
             .background(color = fallbackColor, shape = shape)
-            .border(width = borderWidth, color = fallbackBorderColor, shape = shape)
     }
 }
 
@@ -214,7 +213,7 @@ fun Modifier.glassBorderOnly(
     return if (glass.enabled) {
         this.border(width = borderWidth, brush = glass.borderBrush(), shape = shape)
     } else {
-        this.border(width = borderWidth, color = fallbackColor, shape = shape)
+        this
     }
 }
 

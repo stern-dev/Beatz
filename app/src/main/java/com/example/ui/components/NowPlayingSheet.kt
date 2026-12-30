@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.BluetoothAudio
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Close
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MusicNote
@@ -61,6 +63,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -110,6 +113,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.local.AudioDeviceCategory
 import com.example.data.local.PlayerQuickAction
 import com.example.data.local.RepeatModeOption
 import com.example.data.local.TrackBookmarkEntity
@@ -182,7 +186,12 @@ fun NowPlayingTabContent(
     onJumpToFolder: (String) -> Unit = {},
     onOpenFileInfo: () -> Unit = {},
     onSetRepeatOneCount: (Int) -> Unit = {},
-    onRateTrack: (Int) -> Unit = {}
+    onRateTrack: (Int) -> Unit = {},
+    activeAudioProfileLabel: String? = null,
+    activeAudioProfileCategory: AudioDeviceCategory = AudioDeviceCategory.SPEAKER,
+    activeAudioProfilePreset: String? = null,
+    onOpenEqualizer: () -> Unit = {},
+    topContentPadding: Dp = 0.dp
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Player, 1 = Lyrics
     var showUpNextSheet by remember { mutableStateOf(false) }
@@ -229,20 +238,21 @@ fun NowPlayingTabContent(
                     Modifier.background(
                         Brush.radialGradient(
                             colors = listOf(
-                                accentTint.copy(alpha = 0.24f),
+                                accentTint.copy(alpha = 0.26f),
                                 accentTint.copy(alpha = 0.08f),
                                 Color.Transparent
                             ),
-                            center = Offset(540f, 420f),
-                            radius = 960f
+                            center = Offset(540f, 520f),
+                            radius = 1040f
                         )
                     )
                 } else {
                     Modifier.background(
                         Brush.verticalGradient(
                             colorStops = arrayOf(
-                                0.0f to accentTint.copy(alpha = 0.34f),
-                                0.42f to MaterialTheme.colorScheme.surface,
+                                0.0f to accentTint.copy(alpha = 0.36f),
+                                0.38f to accentTint.copy(alpha = 0.14f),
+                                0.62f to MaterialTheme.colorScheme.background,
                                 1.0f to MaterialTheme.colorScheme.background
                             )
                         )
@@ -256,7 +266,7 @@ fun NowPlayingTabContent(
                 .fillMaxSize()
                 .widthIn(max = 560.dp)
                 .align(Alignment.Center)
-                .padding(horizontal = 20.dp, vertical = 6.dp),
+                .padding(top = topContentPadding, start = 20.dp, end = 20.dp, bottom = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // Clean header: queue context on left, Favorite + Edit Info on right
@@ -278,6 +288,51 @@ fun NowPlayingTabContent(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (!activeAudioProfileLabel.isNullOrBlank()) {
+                        val outputIcon = when (activeAudioProfileCategory) {
+                            AudioDeviceCategory.BLUETOOTH -> Icons.Default.BluetoothAudio
+                            AudioDeviceCategory.WIRED -> Icons.Default.Headphones
+                            AudioDeviceCategory.SPEAKER -> Icons.Default.VolumeUp
+                        }
+                        val profileText = if (!activeAudioProfilePreset.isNullOrBlank() && activeAudioProfilePreset != "Off") {
+                            "$activeAudioProfileLabel · $activeAudioProfilePreset"
+                        } else {
+                            activeAudioProfileLabel
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Surface(
+                            onClick = onOpenEqualizer,
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("now_playing_audio_profile_badge")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = outputIcon,
+                                    contentDescription = "Active audio output profile",
+                                    tint = if (!activeAudioProfilePreset.isNullOrBlank() && activeAudioProfilePreset != "Off") {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = profileText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -289,17 +344,6 @@ fun NowPlayingTabContent(
                             imageVector = if (track.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                             contentDescription = if (track.isFavorite) "Remove favorite" else "Add to favorites",
                             tint = if (track.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = onOpenEditInfo,
-                        modifier = Modifier.testTag("now_playing_edit_info_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = "Edit track info",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -319,8 +363,17 @@ fun NowPlayingTabContent(
                             expanded = headerMenuExpanded,
                             onDismissRequest = { headerMenuExpanded = false },
                             containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainerHigh),
-                            modifier = Modifier.glassBorderOnly(RoundedCornerShape(12.dp))
+                            shape = RoundedCornerShape(16.dp)
                         ) {
+                            DropdownMenuItem(
+                                text = { Text("Edit Track Info") },
+                                leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                                onClick = {
+                                    headerMenuExpanded = false
+                                    onOpenEditInfo()
+                                },
+                                modifier = Modifier.testTag("now_playing_edit_info_button")
+                            )
                             DropdownMenuItem(
                                 text = { Text("Jump to Album") },
                                 leadingIcon = { Icon(Icons.Default.Album, contentDescription = null) },
@@ -408,14 +461,13 @@ fun NowPlayingTabContent(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // Centered Player / Synced Lyrics switcher directly above the artwork
+            // Borderless Player / Synced Lyrics switcher blending naturally with the ambient glow
             Row(
                 modifier = Modifier
-                    .glassPanel(
-                        shape = RoundedCornerShape(12.dp),
-                        strong = true,
-                        fallbackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        fallbackBorderColor = MaterialTheme.colorScheme.outlineVariant
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(
+                        if (glass.enabled) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
+                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                     )
                     .padding(3.dp)
             ) {
@@ -572,6 +624,7 @@ fun NowPlayingTabContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
@@ -590,6 +643,60 @@ fun NowPlayingTabContent(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
+                    } else {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = onSeekBack10,
+                                modifier = Modifier.testTag("np_replay10_button")
+                            ) {
+                                if (skipIntervalSeconds == 5 || skipIntervalSeconds == 10 || skipIntervalSeconds == 30) {
+                                    Icon(
+                                        imageVector = when (skipIntervalSeconds) {
+                                            5 -> Icons.Default.Replay5
+                                            30 -> Icons.Default.Replay30
+                                            else -> Icons.Default.Replay10
+                                        },
+                                        contentDescription = "Back $skipIntervalSeconds seconds",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                } else {
+                                    Text(
+                                        text = "-${skipIntervalSeconds}s",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = onSeekForward10,
+                                modifier = Modifier.testTag("np_forward10_button")
+                            ) {
+                                if (skipIntervalSeconds == 5 || skipIntervalSeconds == 10 || skipIntervalSeconds == 30) {
+                                    Icon(
+                                        imageVector = when (skipIntervalSeconds) {
+                                            5 -> Icons.Default.Forward5
+                                            30 -> Icons.Default.Forward30
+                                            else -> Icons.Default.Forward10
+                                        },
+                                        contentDescription = "Forward $skipIntervalSeconds seconds",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                } else {
+                                    Text(
+                                        text = "+${skipIntervalSeconds}s",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
                     }
                     Text(
                         text = LrcParser.formatDuration(durationMs),
@@ -613,9 +720,9 @@ fun NowPlayingTabContent(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
-                // Primary transport controls with -10s / +10s
+                // Clean 5-button transport row with wide rounded Play/Pause pill
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -633,48 +740,25 @@ fun NowPlayingTabContent(
                         )
                     }
                     IconButton(
-                        onClick = onSeekBack10,
-                        modifier = Modifier.testTag("np_replay10_button")
-                    ) {
-                        if (skipIntervalSeconds == 5 || skipIntervalSeconds == 10 || skipIntervalSeconds == 30) {
-                            Icon(
-                                imageVector = when (skipIntervalSeconds) {
-                                    5 -> Icons.Default.Replay5
-                                    30 -> Icons.Default.Replay30
-                                    else -> Icons.Default.Replay10
-                                },
-                                contentDescription = "Back $skipIntervalSeconds seconds",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(26.dp)
-                            )
-                        } else {
-                            Text(
-                                text = "-${skipIntervalSeconds}s",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    IconButton(
                         onClick = onPrevious,
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(52.dp)
                             .testTag("np_prev_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.SkipPrevious,
                             contentDescription = "Previous track",
                             tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(34.dp)
                         )
                     }
                     Surface(
                         onClick = onTogglePlay,
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(22.dp),
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
-                            .size(64.dp)
+                            .width(88.dp)
+                            .height(60.dp)
                             .testTag("np_play_pause_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -689,39 +773,15 @@ fun NowPlayingTabContent(
                     IconButton(
                         onClick = onNext,
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(52.dp)
                             .testTag("np_next_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.SkipNext,
                             contentDescription = "Next track",
                             tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(34.dp)
                         )
-                    }
-                    IconButton(
-                        onClick = onSeekForward10,
-                        modifier = Modifier.testTag("np_forward10_button")
-                    ) {
-                        if (skipIntervalSeconds == 5 || skipIntervalSeconds == 10 || skipIntervalSeconds == 30) {
-                            Icon(
-                                imageVector = when (skipIntervalSeconds) {
-                                    5 -> Icons.Default.Forward5
-                                    30 -> Icons.Default.Forward30
-                                    else -> Icons.Default.Forward10
-                                },
-                                contentDescription = "Forward $skipIntervalSeconds seconds",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(26.dp)
-                            )
-                        } else {
-                            Text(
-                                text = "+${skipIntervalSeconds}s",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
                     }
                     Box(contentAlignment = Alignment.TopEnd) {
                         IconButton(
@@ -748,63 +808,64 @@ fun NowPlayingTabContent(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
-                // Customizable quick action strip (up to 4 actions configured in Settings)
+                // Sleek borderless quick action row with only Up Next highlighted
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     quickActions.take(4).forEach { action ->
                         when (action) {
-                            PlayerQuickAction.BOOKMARKS -> UtilityChipButton(
+                            PlayerQuickAction.BOOKMARKS -> MinimalActionIconButton(
                                 icon = if (bookmarks.isNotEmpty()) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                                label = if (bookmarks.isNotEmpty()) "Marks (${bookmarks.size})" else "Marks",
+                                contentDescription = if (bookmarks.isNotEmpty()) "Bookmarks (${bookmarks.size})" else "Bookmarks",
                                 active = bookmarks.isNotEmpty(),
+                                badgeText = if (bookmarks.isNotEmpty()) bookmarks.size.toString() else null,
                                 onClick = onOpenBookmarks,
                                 modifier = Modifier.testTag("np_bookmarks_button")
                             )
-                            PlayerQuickAction.AB_LOOP -> {
-                                val abChipText = when {
+                            PlayerQuickAction.AB_LOOP -> MinimalActionIconButton(
+                                icon = Icons.Default.Repeat,
+                                contentDescription = when {
+                                    loopStartMs == null -> "A-B loop"
+                                    loopEndMs == null -> "Set loop B"
+                                    else -> "A-B loop active"
+                                },
+                                active = loopStartMs != null,
+                                badgeText = when {
                                     loopStartMs == null -> "A-B"
-                                    loopEndMs == null -> "Set B"
-                                    else -> "A-B ON"
-                                }
-                                UtilityChipButton(
-                                    icon = Icons.Default.Repeat,
-                                    label = abChipText,
-                                    active = loopStartMs != null,
-                                    onClick = onCycleAbLoop,
-                                    modifier = Modifier.testTag("np_ab_loop_button")
-                                )
-                            }
-                            PlayerQuickAction.UP_NEXT -> UtilityChipButton(
-                                icon = Icons.AutoMirrored.Filled.QueueMusic,
-                                label = "Up Next",
-                                active = showUpNextSheet,
+                                    loopEndMs == null -> "B?"
+                                    else -> "A-B"
+                                },
+                                onClick = onCycleAbLoop,
+                                modifier = Modifier.testTag("np_ab_loop_button")
+                            )
+                            PlayerQuickAction.UP_NEXT -> HighlightedUpNextPill(
                                 onClick = { showUpNextSheet = true },
                                 modifier = Modifier.testTag("np_up_next_button")
                             )
-                            PlayerQuickAction.SPEED -> UtilityChipButton(
+                            PlayerQuickAction.SPEED -> MinimalActionIconButton(
                                 icon = Icons.Default.GraphicEq,
-                                label = "${playbackSpeed}x",
+                                contentDescription = "Playback speed ${playbackSpeed}x",
                                 active = playbackSpeed != 1.0f,
+                                badgeText = "${playbackSpeed}×",
                                 onClick = onCycleSpeed,
                                 modifier = Modifier.testTag("np_speed_button")
                             )
-                            PlayerQuickAction.FAVORITE -> UtilityChipButton(
+                            PlayerQuickAction.FAVORITE -> MinimalActionIconButton(
                                 icon = if (track.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                label = if (track.isFavorite) "Liked" else "Like",
+                                contentDescription = if (track.isFavorite) "Remove favorite" else "Add to favorites",
                                 active = track.isFavorite,
                                 onClick = onToggleFavorite,
                                 modifier = Modifier.testTag("np_quick_fav_button")
                             )
-                            PlayerQuickAction.SHARE_LYRICS -> UtilityChipButton(
+                            PlayerQuickAction.SHARE_LYRICS -> MinimalActionIconButton(
                                 icon = Icons.Default.Share,
-                                label = "Quote",
+                                contentDescription = "Share lyric quote",
                                 active = false,
                                 onClick = {
                                     val quote = lyrics.getOrNull(activeLyricIndex)?.text
@@ -860,7 +921,7 @@ fun NowPlayingTabContent(
                         )
                     }
                 }
-                HorizontalDivider(color = glassDividerColor())
+                Spacer(modifier = Modifier.height(4.dp))
                 if (queueTracks.isEmpty()) {
                     Box(
                         modifier = Modifier
@@ -875,26 +936,47 @@ fun NowPlayingTabContent(
                         )
                     }
                 } else {
-                    LazyColumn(
+                    val upNextListState = rememberLazyListState()
+                    val upNextScope = androidx.compose.runtime.rememberCoroutineScope()
+                    AutoScrollToActiveEffect(
+                        listState = upNextListState,
+                        scopeKey = "$showUpNextSheet|$queueName",
+                        activeIndex = currentQueueIndex,
+                        itemCount = queueTracks.size,
+                        enabled = showUpNextSheet,
+                        previousContextCount = 2
+                    )
+                    val upNextDirection = rememberActiveTrackDirection(
+                        listState = upNextListState,
+                        activeIndex = currentQueueIndex,
+                        itemCount = queueTracks.size
+                    )
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(340.dp),
-                        contentPadding = PaddingValues(vertical = 4.dp)
+                            .height(340.dp)
                     ) {
-                        itemsIndexed(queueTracks, key = { idx, t -> "${t.id}_$idx" }) { idx, qTrack ->
+                        LazyColumn(
+                            state = upNextListState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(top = 4.dp, bottom = 64.dp)
+                        ) {
+                            itemsIndexed(queueTracks, key = { idx, t -> "${t.id}_$idx" }) { idx, qTrack ->
                             val isCurrent = idx == currentQueueIndex
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 2.dp)
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(
-                                        if (isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                        if (isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.52f)
                                         else Color.Transparent
                                     )
                                     .clickable {
                                         onJumpToQueueIndex(idx)
                                         showUpNextSheet = false
                                     }
-                                    .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
+                                    .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
                                     .testTag("up_next_row_$idx"),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -947,11 +1029,23 @@ fun NowPlayingTabContent(
                                     )
                                 }
                             }
-                            HorizontalDivider(
-                                color = glassDividerColor(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                                modifier = Modifier.padding(start = 70.dp)
-                            )
                         }
+                        }
+                        JumpToPlayingPill(
+                            visible = queueTracks.size > 5,
+                            activeIndex = currentQueueIndex,
+                            direction = upNextDirection,
+                            onClick = {
+                                upNextScope.launch {
+                                    val target = (currentQueueIndex - 2).coerceIn(0, queueTracks.lastIndex)
+                                    upNextListState.animateScrollToItem(target)
+                                }
+                            },
+                            testTag = "up_next_jump_to_playing_pill",
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 16.dp, bottom = 10.dp)
+                        )
                     }
                 }
             }
@@ -1096,10 +1190,8 @@ private fun SwipeableAlbumArtwork(
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val offsetX = remember { Animatable(0f) }
     val offsetY = remember { Animatable(0f) }
-    val thresholdPx = with(density) { 80.dp.toPx() }
-    val upThresholdPx = with(density) { 70.dp.toPx() }
+    val thresholdPx = with(density) { 72.dp.toPx() }
     val exitShiftPx = with(density) { 260.dp.toPx() }
     var discAngle by remember { mutableFloatStateOf(0f) }
 
@@ -1115,17 +1207,21 @@ private fun SwipeableAlbumArtwork(
         }
     }
 
+    val dragProgress = (abs(offsetY.value) / (exitShiftPx * 1.1f)).coerceIn(0f, 1f)
+    val swipeScale = (1f - dragProgress * 0.08f).coerceIn(0.92f, 1f)
+    val swipeAlpha = (1f - dragProgress * 0.65f).coerceIn(0.35f, 1f)
+
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .pointerInput(track.id) {
                 var crossed = false
-                detectHorizontalDragGestures(
+                detectVerticalDragGestures(
                     onDragStart = { crossed = false },
-                    onHorizontalDrag = { change, dragAmount ->
+                    onVerticalDrag = { change, dragAmount ->
                         change.consume()
-                        val next = (offsetX.value + dragAmount).coerceIn(-160.dp.toPx(), 160.dp.toPx())
-                        scope.launch { offsetX.snapTo(next) }
+                        val next = (offsetY.value + dragAmount).coerceIn(-160.dp.toPx(), 160.dp.toPx())
+                        scope.launch { offsetY.snapTo(next) }
                         val nowCrossed = abs(next) >= thresholdPx
                         if (nowCrossed && !crossed) {
                             crossed = true
@@ -1136,59 +1232,32 @@ private fun SwipeableAlbumArtwork(
                     },
                     onDragCancel = {
                         scope.launch {
-                            offsetX.animateTo(0f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium))
+                            offsetY.animateTo(0f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium))
                         }
                     },
                     onDragEnd = {
-                        val finalX = offsetX.value
-                        if (finalX <= -thresholdPx) {
+                        val finalY = offsetY.value
+                        if (finalY <= -thresholdPx) {
+                            // Swipe UP -> Next track
                             scope.launch {
-                                offsetX.animateTo(-exitShiftPx, tween(110))
+                                offsetY.animateTo(-exitShiftPx, tween(110))
                                 onSwipeNext()
-                                offsetX.snapTo(exitShiftPx * 0.25f)
-                                offsetX.animateTo(0f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium))
+                                offsetY.snapTo(exitShiftPx * 0.25f)
+                                offsetY.animateTo(0f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium))
                             }
-                        } else if (finalX >= thresholdPx) {
+                        } else if (finalY >= thresholdPx) {
+                            // Swipe DOWN -> Previous track
                             scope.launch {
-                                offsetX.animateTo(exitShiftPx, tween(110))
+                                offsetY.animateTo(exitShiftPx, tween(110))
                                 onSwipePrevious()
-                                offsetX.snapTo(-exitShiftPx * 0.25f)
-                                offsetX.animateTo(0f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium))
+                                offsetY.snapTo(-exitShiftPx * 0.25f)
+                                offsetY.animateTo(0f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium))
                             }
                         } else {
                             scope.launch {
-                                offsetX.animateTo(0f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium))
+                                offsetY.animateTo(0f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium))
                             }
                         }
-                    }
-                )
-            }
-            .pointerInput(track.id) {
-                var triggered = false
-                detectVerticalDragGestures(
-                    onDragStart = { triggered = false },
-                    onVerticalDrag = { change, dragAmount ->
-                        val nextY = (offsetY.value + dragAmount).coerceIn(-120.dp.toPx(), 16.dp.toPx())
-                        if (nextY < 0f || offsetY.value < 0f) {
-                            change.consume()
-                            scope.launch { offsetY.snapTo(nextY) }
-                            if (!triggered && nextY <= -upThresholdPx) {
-                                triggered = true
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            }
-                        }
-                    },
-                    onDragCancel = {
-                        scope.launch {
-                            offsetY.animateTo(0f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium))
-                        }
-                    },
-                    onDragEnd = {
-                        val openQueue = offsetY.value <= -upThresholdPx
-                        scope.launch {
-                            offsetY.animateTo(0f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium))
-                        }
-                        if (openQueue) onSwipeUpQueue()
                     }
                 )
             }
@@ -1200,10 +1269,11 @@ private fun SwipeableAlbumArtwork(
                 modifier = Modifier
                     .size(artworkSize)
                     .graphicsLayer {
-                        translationX = offsetX.value
-                        translationY = offsetY.value * 0.65f
-                        rotationZ = discAngle + (offsetX.value / thresholdPx) * 4.5f
-                        alpha = (1f - (abs(offsetX.value) / (exitShiftPx * 1.4f))).coerceIn(0.45f, 1f)
+                        translationY = offsetY.value
+                        scaleX = swipeScale
+                        scaleY = swipeScale
+                        rotationZ = discAngle
+                        alpha = swipeAlpha
                     }
                     .testTag("np_vinyl_disc")
             ) {
@@ -1281,14 +1351,14 @@ private fun SwipeableAlbumArtwork(
             ArtworkImage(
                 artworkUri = track.artworkUri,
                 initials = track.initials,
-                contentDescription = "${track.displayTitle} large cover art (swipe left or right to skip)",
+                contentDescription = "${track.displayTitle} large cover art (swipe up for next, swipe down for previous)",
                 size = artworkSize,
                 cornerRadius = 18.dp,
                 modifier = Modifier.graphicsLayer {
-                    translationX = offsetX.value
-                    translationY = offsetY.value * 0.65f
-                    rotationZ = (offsetX.value / thresholdPx) * 4.5f
-                    alpha = (1f - (abs(offsetX.value) / (exitShiftPx * 1.4f))).coerceIn(0.45f, 1f)
+                    translationY = offsetY.value
+                    scaleX = swipeScale
+                    scaleY = swipeScale
+                    alpha = swipeAlpha
                 }
             )
         }
@@ -1616,45 +1686,78 @@ private fun SegmentTabButton(
 }
 
 @Composable
-private fun UtilityChipButton(
+private fun MinimalActionIconButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
+    contentDescription: String,
     active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    badgeText: String? = null
+) {
+    val tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    IconButton(
+        onClick = onClick,
+        modifier = modifier
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            if (badgeText != null) {
+                Text(
+                    text = badgeText,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    color = tint,
+                    maxLines = 1
+                )
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    tint = tint,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+            if (active) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Box(
+                    modifier = Modifier
+                        .size(4.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HighlightedUpNextPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val glass = LocalGlassStyle.current
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
-        color = if (active) {
-            if (glass.enabled) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-            else MaterialTheme.colorScheme.primaryContainer
-        } else {
-            glassContainerColor(MaterialTheme.colorScheme.surfaceContainer)
-        },
-        modifier = modifier
-            .height(48.dp)
-            .glassBorderOnly(
-                shape = RoundedCornerShape(10.dp),
-                fallbackColor = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else Color.Transparent
-            )
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+        modifier = modifier.height(48.dp)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
+            modifier = Modifier.padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(17.dp)
+                imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                contentDescription = "Up Next",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
             )
             Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                text = "Up Next",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
                 maxLines = 1
             )
         }

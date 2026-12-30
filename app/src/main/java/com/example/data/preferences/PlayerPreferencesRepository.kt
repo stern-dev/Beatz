@@ -11,6 +11,8 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.local.AudioDeviceProfileCodec
+import com.example.data.local.DeviceAudioProfile
 import com.example.data.local.EqPreset
 import com.example.data.local.RepeatModeOption
 import kotlinx.coroutines.flow.Flow
@@ -71,7 +73,12 @@ data class PlayerPreferences(
     val smartResumeMinPauseSec: Int = 30,
     val autoResumeOnLaunch: Boolean = false,
     val keepPlayingOnQueueSwitch: Boolean = false,
-    val recentSearchesCsv: String = ""
+    val recentSearchesCsv: String = "",
+    // Auto-switching per-device EQ & DSP profiles
+    val autoSwitchEqByDevice: Boolean = true,
+    val activeAudioDeviceKey: String = AudioDeviceProfileCodec.KEY_SPEAKER,
+    val activeAudioDeviceName: String = AudioDeviceProfileCodec.NAME_SPEAKER,
+    val deviceAudioProfilesJson: String = ""
 )
 
 class PlayerPreferencesRepository(private val context: Context) {
@@ -127,6 +134,10 @@ class PlayerPreferencesRepository(private val context: Context) {
         val AUTO_RESUME_ON_LAUNCH = booleanPreferencesKey("auto_resume_on_launch")
         val KEEP_PLAYING_ON_QUEUE_SWITCH = booleanPreferencesKey("keep_playing_on_queue_switch")
         val RECENT_SEARCHES_CSV = stringPreferencesKey("recent_searches_csv")
+        val AUTO_SWITCH_EQ_BY_DEVICE = booleanPreferencesKey("auto_switch_eq_by_device")
+        val ACTIVE_AUDIO_DEVICE_KEY = stringPreferencesKey("active_audio_device_key")
+        val ACTIVE_AUDIO_DEVICE_NAME = stringPreferencesKey("active_audio_device_name")
+        val DEVICE_AUDIO_PROFILES_JSON = stringPreferencesKey("device_audio_profiles_json")
     }
 
     val preferencesFlow: Flow<PlayerPreferences> = context.beatzDataStore.data.map { prefs ->
@@ -189,7 +200,11 @@ class PlayerPreferencesRepository(private val context: Context) {
             smartResumeMinPauseSec = (prefs[Keys.SMART_RESUME_MIN_PAUSE_SEC] ?: 30).coerceIn(5, 600),
             autoResumeOnLaunch = prefs[Keys.AUTO_RESUME_ON_LAUNCH] ?: false,
             keepPlayingOnQueueSwitch = prefs[Keys.KEEP_PLAYING_ON_QUEUE_SWITCH] ?: false,
-            recentSearchesCsv = prefs[Keys.RECENT_SEARCHES_CSV] ?: ""
+            recentSearchesCsv = prefs[Keys.RECENT_SEARCHES_CSV] ?: "",
+            autoSwitchEqByDevice = prefs[Keys.AUTO_SWITCH_EQ_BY_DEVICE] ?: true,
+            activeAudioDeviceKey = prefs[Keys.ACTIVE_AUDIO_DEVICE_KEY] ?: AudioDeviceProfileCodec.KEY_SPEAKER,
+            activeAudioDeviceName = prefs[Keys.ACTIVE_AUDIO_DEVICE_NAME] ?: AudioDeviceProfileCodec.NAME_SPEAKER,
+            deviceAudioProfilesJson = prefs[Keys.DEVICE_AUDIO_PROFILES_JSON] ?: ""
         )
     }
 
@@ -414,5 +429,113 @@ class PlayerPreferencesRepository(private val context: Context) {
 
     suspend fun clearRecentSearches() {
         context.beatzDataStore.edit { it[Keys.RECENT_SEARCHES_CSV] = "" }
+    }
+
+    suspend fun setAutoSwitchEqByDevice(enabled: Boolean) {
+        context.beatzDataStore.edit { it[Keys.AUTO_SWITCH_EQ_BY_DEVICE] = enabled }
+    }
+
+    suspend fun setActiveAudioDevice(key: String, displayName: String) {
+        context.beatzDataStore.edit {
+            it[Keys.ACTIVE_AUDIO_DEVICE_KEY] = key
+            it[Keys.ACTIVE_AUDIO_DEVICE_NAME] = displayName
+        }
+    }
+
+    suspend fun saveDeviceAudioProfile(
+        profile: DeviceAudioProfile,
+        syncActiveAudioPrefs: Boolean
+    ) {
+        val safe = profile.sanitized()
+        context.beatzDataStore.edit { prefs ->
+            val map = AudioDeviceProfileCodec.parseMap(prefs[Keys.DEVICE_AUDIO_PROFILES_JSON]).toMutableMap()
+            map[safe.key] = safe
+            prefs[Keys.DEVICE_AUDIO_PROFILES_JSON] = AudioDeviceProfileCodec.encodeMap(map)
+            if (syncActiveAudioPrefs) {
+                prefs[Keys.EQ_ENABLED] = safe.eqEnabled
+                prefs[Keys.EQ_PRESET] = safe.eqPreset.name
+                prefs[Keys.EQ_BANDS] = safe.bandsDb.take(5).joinToString(",") { "%.2f".format(it) }
+                prefs[Keys.BASS_BOOST] = safe.bassBoost
+                prefs[Keys.VIRTUALIZER] = safe.virtualizer
+                prefs[Keys.LOUDNESS_MB] = safe.loudnessMb
+                prefs[Keys.PREAMP_DB] = safe.preampDb
+                prefs[Keys.AUDIO_BALANCE] = safe.balance
+                prefs[Keys.MONO_AUDIO_ENABLED] = safe.monoEnabled
+            }
+        }
+    }
+
+    suspend fun applyDeviceProfileAsActive(profile: DeviceAudioProfile) {
+        val safe = profile.sanitized().copy(lastUsedAt = System.currentTimeMillis())
+        context.beatzDataStore.edit { prefs ->
+            val map = AudioDeviceProfileCodec.parseMap(prefs[Keys.DEVICE_AUDIO_PROFILES_JSON]).toMutableMap()
+            map[safe.key] = safe
+            prefs[Keys.DEVICE_AUDIO_PROFILES_JSON] = AudioDeviceProfileCodec.encodeMap(map)
+            prefs[Keys.ACTIVE_AUDIO_DEVICE_KEY] = safe.key
+            prefs[Keys.ACTIVE_AUDIO_DEVICE_NAME] = safe.displayName
+            prefs[Keys.EQ_ENABLED] = safe.eqEnabled
+            prefs[Keys.EQ_PRESET] = safe.eqPreset.name
+            prefs[Keys.EQ_BANDS] = safe.bandsDb.take(5).joinToString(",") { "%.2f".format(it) }
+            prefs[Keys.BASS_BOOST] = safe.bassBoost
+            prefs[Keys.VIRTUALIZER] = safe.virtualizer
+            prefs[Keys.LOUDNESS_MB] = safe.loudnessMb
+            prefs[Keys.PREAMP_DB] = safe.preampDb
+            prefs[Keys.AUDIO_BALANCE] = safe.balance
+            prefs[Keys.MONO_AUDIO_ENABLED] = safe.monoEnabled
+        }
+    }
+
+    suspend fun deleteDeviceAudioProfile(key: String) {
+        if (key == AudioDeviceProfileCodec.KEY_SPEAKER || key == AudioDeviceProfileCodec.KEY_WIRED) return
+        context.beatzDataStore.edit { prefs ->
+            val map = AudioDeviceProfileCodec.parseMap(prefs[Keys.DEVICE_AUDIO_PROFILES_JSON]).toMutableMap()
+            if (map.remove(key) != null) {
+                prefs[Keys.DEVICE_AUDIO_PROFILES_JSON] = AudioDeviceProfileCodec.encodeMap(map)
+            }
+        }
+    }
+
+    suspend fun renameDeviceAudioProfile(key: String, newName: String) {
+        val clean = newName.trim().take(36)
+        if (clean.isEmpty()) return
+        context.beatzDataStore.edit { prefs ->
+            val map = AudioDeviceProfileCodec.parseMap(prefs[Keys.DEVICE_AUDIO_PROFILES_JSON]).toMutableMap()
+            val existing = map[key] ?: return@edit
+            map[key] = existing.copy(displayName = clean)
+            prefs[Keys.DEVICE_AUDIO_PROFILES_JSON] = AudioDeviceProfileCodec.encodeMap(map)
+            if (prefs[Keys.ACTIVE_AUDIO_DEVICE_KEY] == key) {
+                prefs[Keys.ACTIVE_AUDIO_DEVICE_NAME] = clean
+            }
+        }
+    }
+
+    suspend fun mergeImportedDeviceProfiles(imported: List<DeviceAudioProfile>): Int {
+        if (imported.isEmpty()) return 0
+        var count = 0
+        context.beatzDataStore.edit { prefs ->
+            val map = AudioDeviceProfileCodec.parseMap(prefs[Keys.DEVICE_AUDIO_PROFILES_JSON]).toMutableMap()
+            val activeKey = prefs[Keys.ACTIVE_AUDIO_DEVICE_KEY] ?: AudioDeviceProfileCodec.KEY_SPEAKER
+            imported.forEach { raw ->
+                val safe = raw.sanitized()
+                map[safe.key] = safe
+                count++
+                if (safe.key == activeKey) {
+                    prefs[Keys.ACTIVE_AUDIO_DEVICE_NAME] = safe.displayName
+                    if (prefs[Keys.AUTO_SWITCH_EQ_BY_DEVICE] != false) {
+                        prefs[Keys.EQ_ENABLED] = safe.eqEnabled
+                        prefs[Keys.EQ_PRESET] = safe.eqPreset.name
+                        prefs[Keys.EQ_BANDS] = safe.bandsDb.take(5).joinToString(",") { "%.2f".format(it) }
+                        prefs[Keys.BASS_BOOST] = safe.bassBoost
+                        prefs[Keys.VIRTUALIZER] = safe.virtualizer
+                        prefs[Keys.LOUDNESS_MB] = safe.loudnessMb
+                        prefs[Keys.PREAMP_DB] = safe.preampDb
+                        prefs[Keys.AUDIO_BALANCE] = safe.balance
+                        prefs[Keys.MONO_AUDIO_ENABLED] = safe.monoEnabled
+                    }
+                }
+            }
+            prefs[Keys.DEVICE_AUDIO_PROFILES_JSON] = AudioDeviceProfileCodec.encodeMap(map)
+        }
+        return count
     }
 }

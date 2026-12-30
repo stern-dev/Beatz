@@ -8,7 +8,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.AppContainer
 import com.example.data.import.AudioImporter
 import com.example.data.import.DemoTrackSeeder
+import com.example.data.local.AudioDeviceProfileCodec
 import com.example.data.local.CollectionSortOption
+import com.example.data.local.DeviceAudioProfile
 import com.example.data.local.EqPreset
 import com.example.data.local.FolderGroup
 import com.example.data.local.PlayHistoryEntity
@@ -461,15 +463,20 @@ class BeatzViewModel(
                     val q = target.queue
                     val speed = q.savedSpeed ?: prefs.playbackSpeed
                     val pitch = q.savedPitch ?: prefs.playbackPitch
-                    val eqEnabled = q.savedEqEnabled ?: prefs.eqEnabled
-                    val eqBands = q.savedEqBandsDb
-                        ?.split(",")
-                        ?.mapNotNull { it.toFloatOrNull() }
-                        ?.takeIf { it.size == 5 }
-                        ?: prefs.eqBandLevelsDb
-                    val bass = q.savedBassBoost ?: prefs.bassBoostStrength
-                    val virt = q.savedVirtualizer ?: prefs.virtualizerStrength
-                    val loud = q.savedLoudnessMb ?: prefs.loudnessGainMb
+                    val useDeviceEq = prefs.autoSwitchEqByDevice
+                    val eqEnabled = if (useDeviceEq) prefs.eqEnabled else (q.savedEqEnabled ?: prefs.eqEnabled)
+                    val eqBands = if (useDeviceEq) {
+                        prefs.eqBandLevelsDb
+                    } else {
+                        q.savedEqBandsDb
+                            ?.split(",")
+                            ?.mapNotNull { it.toFloatOrNull() }
+                            ?.takeIf { it.size == 5 }
+                            ?: prefs.eqBandLevelsDb
+                    }
+                    val bass = if (useDeviceEq) prefs.bassBoostStrength else (q.savedBassBoost ?: prefs.bassBoostStrength)
+                    val virt = if (useDeviceEq) prefs.virtualizerStrength else (q.savedVirtualizer ?: prefs.virtualizerStrength)
+                    val loud = if (useDeviceEq) prefs.loudnessGainMb else (q.savedLoudnessMb ?: prefs.loudnessGainMb)
                     playbackController.setPlaybackSpeedAndPitch(speed, pitch)
                     playbackController.setSkipSilence(prefs.skipSilenceEnabled)
                     playbackController.setCrossfadeSeconds(prefs.crossfadeSeconds)
@@ -490,6 +497,7 @@ class BeatzViewModel(
                         balance = prefs.audioBalance,
                         mono = prefs.monoAudioEnabled
                     )
+                    playbackController.setAutoSwitchEqByDevice(prefs.autoSwitchEqByDevice)
                 }
             }
         }
@@ -736,36 +744,41 @@ class BeatzViewModel(
             )
             lastPausedAtMs = 0L
 
-            // Restore target queue's saved speed, pitch & EQ memory if present
+            // Restore target queue's saved speed & pitch; device EQ overrides queue EQ when auto-switch is enabled
             val nextSpeed = freshQueue.savedSpeed ?: prefs.playbackSpeed
             val nextPitch = freshQueue.savedPitch ?: prefs.playbackPitch
-            val nextEqEnabled = freshQueue.savedEqEnabled ?: prefs.eqEnabled
-            val nextEqPreset = freshQueue.savedEqPreset?.let { EqPreset.fromName(it) } ?: prefs.eqPreset
-            val nextEqBands = freshQueue.savedEqBandsDb
-                ?.split(",")
-                ?.mapNotNull { it.toFloatOrNull() }
-                ?.takeIf { it.size == 5 }
-                ?: prefs.eqBandLevelsDb
-            val nextBass = freshQueue.savedBassBoost ?: prefs.bassBoostStrength
-            val nextVirt = freshQueue.savedVirtualizer ?: prefs.virtualizerStrength
-            val nextLoud = freshQueue.savedLoudnessMb ?: prefs.loudnessGainMb
-
             preferencesRepo.setPlaybackSpeed(nextSpeed)
             preferencesRepo.setPlaybackPitch(nextPitch)
-            preferencesRepo.setEqEnabled(nextEqEnabled)
-            preferencesRepo.setEqPresetAndBands(nextEqPreset, nextEqBands)
-            preferencesRepo.setBassBoostStrength(nextBass)
-            preferencesRepo.setVirtualizerStrength(nextVirt)
-            preferencesRepo.setLoudnessGainMb(nextLoud)
-
             playbackController.setPlaybackSpeedAndPitch(nextSpeed, nextPitch)
-            playbackController.applyEqualizer(nextEqEnabled, nextEqBands, nextBass, nextVirt, nextLoud)
+
+            val nextEqPreset: EqPreset
+            if (!prefs.autoSwitchEqByDevice) {
+                val nextEqEnabled = freshQueue.savedEqEnabled ?: prefs.eqEnabled
+                nextEqPreset = freshQueue.savedEqPreset?.let { EqPreset.fromName(it) } ?: prefs.eqPreset
+                val nextEqBands = freshQueue.savedEqBandsDb
+                    ?.split(",")
+                    ?.mapNotNull { it.toFloatOrNull() }
+                    ?.takeIf { it.size == 5 }
+                    ?: prefs.eqBandLevelsDb
+                val nextBass = freshQueue.savedBassBoost ?: prefs.bassBoostStrength
+                val nextVirt = freshQueue.savedVirtualizer ?: prefs.virtualizerStrength
+                val nextLoud = freshQueue.savedLoudnessMb ?: prefs.loudnessGainMb
+
+                preferencesRepo.setEqEnabled(nextEqEnabled)
+                preferencesRepo.setEqPresetAndBands(nextEqPreset, nextEqBands)
+                preferencesRepo.setBassBoostStrength(nextBass)
+                preferencesRepo.setVirtualizerStrength(nextVirt)
+                preferencesRepo.setLoudnessGainMb(nextLoud)
+                playbackController.applyEqualizer(nextEqEnabled, nextEqBands, nextBass, nextVirt, nextLoud)
+            } else {
+                nextEqPreset = prefs.eqPreset
+            }
             playbackController.setPowerPreferences(queueName = target.queue.name)
 
             val notes = buildList {
                 if (freshQueue.lastPositionMs > 0L) add(LrcParser.formatDuration(freshQueue.lastPositionMs))
                 if (freshQueue.savedSpeed != null && freshQueue.savedSpeed != 1.0f) add("${nextSpeed}x")
-                if (freshQueue.savedEqEnabled == true) add(nextEqPreset.displayName)
+                if (!prefs.autoSwitchEqByDevice && freshQueue.savedEqEnabled == true) add(nextEqPreset.displayName)
             }
             val suffix = if (notes.isNotEmpty()) " • ${notes.joinToString(" • ")}" else ""
             _messages.tryEmit("Queue: ${target.queue.name}$suffix")
@@ -832,6 +845,8 @@ class BeatzViewModel(
 
     fun addTrackToQueue(queueId: Long, track: TrackEntity, playNext: Boolean = false) {
         viewModelScope.launch {
+            val actionLabel = if (playNext) "Play Next: ${track.displayTitle}" else "Added: ${track.displayTitle}"
+            val snapId = repository.captureQueueSnapshot(queueId, actionLabel)
             repository.addTracksToQueue(queueId, listOf(track.id), insertNext = playNext)
             if (queueId == uiState.value.activeQueueId) {
                 val keepPos = playbackController.currentPositionMs()
@@ -843,7 +858,13 @@ class BeatzViewModel(
                 }
             }
             val queueName = uiState.value.queues.firstOrNull { it.queue.id == queueId }?.queue?.name ?: "Queue"
-            _messages.tryEmit(if (playNext) "Playing next in $queueName" else "Added to $queueName")
+            val msg = if (playNext) "Playing next in $queueName" else "Added to $queueName"
+            if (snapId != null) {
+                _lastSnapshotId.value = snapId
+                _undoNotice.tryEmit(msg)
+            } else {
+                _messages.tryEmit(msg)
+            }
         }
     }
 
@@ -1155,9 +1176,10 @@ class BeatzViewModel(
         }
     }
 
-    // --- 5-Band Equalizer, Bass Boost, Virtualizer & Loudness ---
+    // --- 5-Band Equalizer, Bass Boost, Virtualizer, Loudness & Per-Device Profiles ---
     fun setEqEnabled(enabled: Boolean) {
         val prefs = uiState.value.preferences
+        val updated = prefs.copy(eqEnabled = enabled)
         viewModelScope.launch {
             preferencesRepo.setEqEnabled(enabled)
             playbackController.applyEqualizer(
@@ -1167,12 +1189,13 @@ class BeatzViewModel(
                 prefs.virtualizerStrength,
                 prefs.loudnessGainMb
             )
-            persistActiveQueueAudioMemory(prefs.copy(eqEnabled = enabled))
+            persistEqAndDeviceMemory(updated)
         }
     }
 
     fun selectEqPreset(preset: EqPreset) {
         val prefs = uiState.value.preferences
+        val updated = prefs.copy(eqEnabled = true, eqPreset = preset, eqBandLevelsDb = preset.gainsDb)
         viewModelScope.launch {
             preferencesRepo.setEqEnabled(true)
             preferencesRepo.setEqPresetAndBands(preset, preset.gainsDb)
@@ -1183,37 +1206,35 @@ class BeatzViewModel(
                 prefs.virtualizerStrength,
                 prefs.loudnessGainMb
             )
-            persistActiveQueueAudioMemory(
-                prefs.copy(eqEnabled = true, eqPreset = preset, eqBandLevelsDb = preset.gainsDb)
-            )
+            persistEqAndDeviceMemory(updated)
         }
     }
 
     fun setEqBandGain(bandIndex: Int, gainDb: Float) {
         if (bandIndex !in 0..4) return
         val prefs = uiState.value.preferences
-        val updated = prefs.eqBandLevelsDb.toMutableList()
-        while (updated.size < 5) updated.add(0f)
-        updated[bandIndex] = gainDb.coerceIn(-12f, 12f)
+        val bands = prefs.eqBandLevelsDb.toMutableList()
+        while (bands.size < 5) bands.add(0f)
+        bands[bandIndex] = gainDb.coerceIn(-12f, 12f)
+        val updated = prefs.copy(eqEnabled = true, eqPreset = EqPreset.CUSTOM, eqBandLevelsDb = bands)
         viewModelScope.launch {
             preferencesRepo.setEqEnabled(true)
-            preferencesRepo.setEqPresetAndBands(EqPreset.CUSTOM, updated)
+            preferencesRepo.setEqPresetAndBands(EqPreset.CUSTOM, bands)
             playbackController.applyEqualizer(
                 true,
-                updated,
+                bands,
                 prefs.bassBoostStrength,
                 prefs.virtualizerStrength,
                 prefs.loudnessGainMb
             )
-            persistActiveQueueAudioMemory(
-                prefs.copy(eqEnabled = true, eqPreset = EqPreset.CUSTOM, eqBandLevelsDb = updated)
-            )
+            persistEqAndDeviceMemory(updated)
         }
     }
 
     fun setBassBoostStrength(strength: Int) {
         val clamped = strength.coerceIn(0, 1000)
         val prefs = uiState.value.preferences
+        val updated = prefs.copy(eqEnabled = true, bassBoostStrength = clamped)
         viewModelScope.launch {
             preferencesRepo.setEqEnabled(true)
             preferencesRepo.setBassBoostStrength(clamped)
@@ -1224,13 +1245,14 @@ class BeatzViewModel(
                 prefs.virtualizerStrength,
                 prefs.loudnessGainMb
             )
-            persistActiveQueueAudioMemory(prefs.copy(eqEnabled = true, bassBoostStrength = clamped))
+            persistEqAndDeviceMemory(updated)
         }
     }
 
     fun setVirtualizerStrength(strength: Int) {
         val clamped = strength.coerceIn(0, 1000)
         val prefs = uiState.value.preferences
+        val updated = prefs.copy(eqEnabled = true, virtualizerStrength = clamped)
         viewModelScope.launch {
             preferencesRepo.setEqEnabled(true)
             preferencesRepo.setVirtualizerStrength(clamped)
@@ -1241,13 +1263,14 @@ class BeatzViewModel(
                 clamped,
                 prefs.loudnessGainMb
             )
-            persistActiveQueueAudioMemory(prefs.copy(eqEnabled = true, virtualizerStrength = clamped))
+            persistEqAndDeviceMemory(updated)
         }
     }
 
     fun setLoudnessGainMb(gainMb: Int) {
         val clamped = gainMb.coerceIn(0, 1000)
         val prefs = uiState.value.preferences
+        val updated = prefs.copy(eqEnabled = true, loudnessGainMb = clamped)
         viewModelScope.launch {
             preferencesRepo.setEqEnabled(true)
             preferencesRepo.setLoudnessGainMb(clamped)
@@ -1258,7 +1281,161 @@ class BeatzViewModel(
                 prefs.virtualizerStrength,
                 clamped
             )
-            persistActiveQueueAudioMemory(prefs.copy(eqEnabled = true, loudnessGainMb = clamped))
+            persistEqAndDeviceMemory(updated)
+        }
+    }
+
+    fun setAutoSwitchEqByDevice(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepo.setAutoSwitchEqByDevice(enabled)
+            playbackController.setAutoSwitchEqByDevice(enabled)
+            _messages.tryEmit(
+                if (enabled) "Auto-switch EQ by device enabled"
+                else "Using manual / per-queue EQ"
+            )
+        }
+    }
+
+    fun updateDeviceAudioProfile(profile: DeviceAudioProfile) {
+        val prefs = uiState.value.preferences
+        val isActiveDevice = profile.key == prefs.activeAudioDeviceKey
+        val safe = profile.sanitized().copy(lastUsedAt = System.currentTimeMillis())
+        viewModelScope.launch {
+            preferencesRepo.saveDeviceAudioProfile(
+                profile = safe,
+                syncActiveAudioPrefs = isActiveDevice && prefs.autoSwitchEqByDevice
+            )
+            if (isActiveDevice && prefs.autoSwitchEqByDevice) {
+                playbackController.applyEqualizer(
+                    safe.eqEnabled,
+                    safe.bandsDb,
+                    safe.bassBoost,
+                    safe.virtualizer,
+                    safe.loudnessMb
+                )
+                playbackController.setAudioPrecision(
+                    safe.preampDb,
+                    safe.balance,
+                    safe.monoEnabled
+                )
+            }
+        }
+    }
+
+    fun resetDeviceAudioProfile(key: String) {
+        val prefs = uiState.value.preferences
+        val map = AudioDeviceProfileCodec.parseMap(prefs.deviceAudioProfilesJson)
+        val current = map[key] ?: return
+        val reset = current.resetToFlat()
+        updateDeviceAudioProfile(reset)
+        _messages.tryEmit("Reset ${current.displayName} EQ to Flat")
+    }
+
+    fun deleteDeviceAudioProfile(key: String) {
+        val prefs = uiState.value.preferences
+        if (key == AudioDeviceProfileCodec.KEY_SPEAKER || key == AudioDeviceProfileCodec.KEY_WIRED) return
+        if (key == prefs.activeAudioDeviceKey) return
+        viewModelScope.launch {
+            val map = AudioDeviceProfileCodec.parseMap(prefs.deviceAudioProfilesJson)
+            val name = map[key]?.displayName ?: "device"
+            preferencesRepo.deleteDeviceAudioProfile(key)
+            _messages.tryEmit("Removed $name EQ profile")
+        }
+    }
+
+    fun renameDeviceAudioProfile(key: String, newName: String) {
+        val clean = newName.trim().take(36)
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            preferencesRepo.renameDeviceAudioProfile(key, clean)
+            _messages.tryEmit("Renamed profile to $clean")
+        }
+    }
+
+    fun exportDeviceProfilesBackup(context: Context, uri: Uri) {
+        val prefs = uiState.value.preferences
+        viewModelScope.launch {
+            val map = AudioDeviceProfileCodec.parseMap(prefs.deviceAudioProfilesJson)
+            val profiles = AudioDeviceProfileCodec.orderedList(map, prefs.activeAudioDeviceKey)
+            val json = AudioDeviceProfileCodec.exportBackupJson(profiles)
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
+                        it.write(json)
+                    } ?: error("Could not open file")
+                    true
+                }.getOrDefault(false)
+            }
+            _messages.tryEmit(
+                if (ok) "Backed up ${profiles.size} EQ profile(s)"
+                else "Could not export EQ profiles"
+            )
+        }
+    }
+
+    fun importDeviceProfilesBackup(context: Context, uri: Uri) {
+        val prefs = uiState.value.preferences
+        viewModelScope.launch {
+            val raw = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                }.getOrNull()
+            }
+            if (raw.isNullOrBlank()) {
+                _messages.tryEmit("Could not read backup file")
+                return@launch
+            }
+            val parsed = AudioDeviceProfileCodec.importBackupJson(raw)
+            parsed.onSuccess { list ->
+                val count = preferencesRepo.mergeImportedDeviceProfiles(list)
+                val activeMatch = list.firstOrNull { it.key == prefs.activeAudioDeviceKey }
+                if (activeMatch != null && prefs.autoSwitchEqByDevice) {
+                    playbackController.applyEqualizer(
+                        activeMatch.eqEnabled,
+                        activeMatch.bandsDb,
+                        activeMatch.bassBoost,
+                        activeMatch.virtualizer,
+                        activeMatch.loudnessMb
+                    )
+                    playbackController.setAudioPrecision(
+                        activeMatch.preampDb,
+                        activeMatch.balance,
+                        activeMatch.monoEnabled
+                    )
+                }
+                _messages.tryEmit("Restored $count EQ profile(s)")
+            }.onFailure { err ->
+                _messages.tryEmit(err.message ?: "Invalid EQ profiles file")
+            }
+        }
+    }
+
+    private suspend fun persistEqAndDeviceMemory(prefs: PlayerPreferences) {
+        if (prefs.autoSwitchEqByDevice) {
+            val map = AudioDeviceProfileCodec.parseMap(prefs.deviceAudioProfilesJson)
+            val existing = map[prefs.activeAudioDeviceKey]
+            val profile = DeviceAudioProfile(
+                key = prefs.activeAudioDeviceKey,
+                displayName = existing?.displayName ?: prefs.activeAudioDeviceName,
+                category = existing?.category ?: when (prefs.activeAudioDeviceKey) {
+                    AudioDeviceProfileCodec.KEY_WIRED -> com.example.data.local.AudioDeviceCategory.WIRED
+                    AudioDeviceProfileCodec.KEY_SPEAKER -> com.example.data.local.AudioDeviceCategory.SPEAKER
+                    else -> com.example.data.local.AudioDeviceCategory.BLUETOOTH
+                },
+                eqEnabled = prefs.eqEnabled,
+                presetName = prefs.eqPreset.name,
+                bandsDb = prefs.eqBandLevelsDb,
+                bassBoost = prefs.bassBoostStrength,
+                virtualizer = prefs.virtualizerStrength,
+                loudnessMb = prefs.loudnessGainMb,
+                preampDb = prefs.preampDb,
+                balance = prefs.audioBalance,
+                monoEnabled = prefs.monoAudioEnabled,
+                lastUsedAt = System.currentTimeMillis()
+            )
+            preferencesRepo.saveDeviceAudioProfile(profile, syncActiveAudioPrefs = false)
+        } else {
+            persistActiveQueueAudioMemory(prefs)
         }
     }
 
@@ -1496,9 +1673,18 @@ class BeatzViewModel(
     }
 
     fun setAudioPrecision(preampDb: Float, balance: Float, mono: Boolean) {
+        val prefs = uiState.value.preferences
+        val updated = prefs.copy(
+            preampDb = preampDb.coerceIn(-12f, 12f),
+            audioBalance = balance.coerceIn(-1f, 1f),
+            monoAudioEnabled = mono
+        )
         viewModelScope.launch {
-            preferencesRepo.setAudioPrecision(preampDb, balance, mono)
-            playbackController.setAudioPrecision(preampDb, balance, mono)
+            preferencesRepo.setAudioPrecision(updated.preampDb, updated.audioBalance, updated.monoAudioEnabled)
+            playbackController.setAudioPrecision(updated.preampDb, updated.audioBalance, updated.monoAudioEnabled)
+            if (updated.autoSwitchEqByDevice) {
+                persistEqAndDeviceMemory(updated)
+            }
         }
     }
 
@@ -1813,9 +1999,10 @@ class BeatzViewModel(
             if (ok) {
                 repository.deleteQueueSnapshot(snapshot.id)
                 if (snapshot.queueId == uiState.value.activeQueueId) {
-                    syncActiveQueueToPlayer(autoPlay = false)
+                    val wasPlaying = playbackController.snapshot.value.isPlaying
+                    syncActiveQueueToPlayer(autoPlay = wasPlaying)
                 }
-                _messages.tryEmit("Restored ${snapshot.queueName}")
+                _messages.tryEmit("Undone • Restored ${snapshot.queueName}")
             } else {
                 _messages.tryEmit("Original queue no longer exists")
             }

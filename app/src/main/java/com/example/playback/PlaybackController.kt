@@ -60,6 +60,7 @@ class PlaybackController(private val context: Context) {
     private var pendingStopAfterTrack = false
     private var tickCounter = 0
     private var lastAutoTransitionTimestamp = 0L
+    private var lastCrossfadeSeq = -1L
     private var lastCountedMediaId: String? = null
     private var currentCrossfadeMs = 0L
     private var currentPitch = 1.0f
@@ -86,6 +87,24 @@ class PlaybackController(private val context: Context) {
 
     fun setStopAfterCurrentTrack(enabled: Boolean) {
         pendingStopAfterTrack = enabled
+        mediaController?.let { controller ->
+            val args = Bundle().apply {
+                putBoolean(BeatzPlaybackService.EXTRA_STOP_AFTER_TRACK, enabled)
+            }
+            controller.sendCustomCommand(
+                SessionCommand(BeatzPlaybackService.ACTION_SET_STOP_AFTER_TRACK, Bundle.EMPTY),
+                args
+            )
+        }
+    }
+
+    private fun cancelCrossfadeIfActive() {
+        if (currentCrossfadeMs <= 0L) return
+        val controller = mediaController ?: return
+        controller.sendCustomCommand(
+            SessionCommand(BeatzPlaybackService.ACTION_CANCEL_CROSSFADE, Bundle.EMPTY),
+            Bundle.EMPTY
+        )
     }
 
     fun setQueueItems(
@@ -95,6 +114,7 @@ class PlaybackController(private val context: Context) {
         autoPlay: Boolean
     ) {
         val controller = mediaController ?: return
+        cancelCrossfadeIfActive()
         if (tracks.isEmpty()) {
             controller.clearMediaItems()
             controller.pause()
@@ -146,6 +166,7 @@ class PlaybackController(private val context: Context) {
 
     fun pause() {
         val controller = mediaController ?: return
+        cancelCrossfadeIfActive()
         if (currentFadeMs > 0 && controller.isPlaying) {
             controller.sendCustomCommand(
                 SessionCommand(BeatzPlaybackService.ACTION_PAUSE_WITH_FADE, Bundle.EMPTY),
@@ -160,6 +181,7 @@ class PlaybackController(private val context: Context) {
     fun playAtIndex(index: Int, positionMs: Long = 0L) {
         val controller = mediaController ?: return
         if (index in 0 until controller.mediaItemCount) {
+            cancelCrossfadeIfActive()
             controller.seekTo(index, positionMs.coerceAtLeast(0L))
             controller.prepare()
             controller.play()
@@ -169,6 +191,7 @@ class PlaybackController(private val context: Context) {
 
     fun seekTo(positionMs: Long) {
         val controller = mediaController ?: return
+        cancelCrossfadeIfActive()
         controller.seekTo(positionMs.coerceAtLeast(0L))
         _snapshot.update { it.copy(positionMs = positionMs.coerceAtLeast(0L)) }
     }
@@ -227,6 +250,7 @@ class PlaybackController(private val context: Context) {
 
     fun skipNext() {
         val controller = mediaController ?: return
+        cancelCrossfadeIfActive()
         if (controller.hasNextMediaItem()) {
             controller.seekToNextMediaItem()
             controller.play()
@@ -239,6 +263,7 @@ class PlaybackController(private val context: Context) {
 
     fun skipPrevious() {
         val controller = mediaController ?: return
+        cancelCrossfadeIfActive()
         if (controller.currentPosition > 3_500L) {
             controller.seekTo(0L)
         } else if (controller.hasPreviousMediaItem()) {
@@ -299,8 +324,17 @@ class PlaybackController(private val context: Context) {
     fun setCrossfadeSeconds(seconds: Int) {
         val safe = seconds.coerceIn(0, 8)
         currentCrossfadeMs = safe * 1000L
-        if (safe == 0) {
-            runCatching { mediaController?.volume = 1f }
+        mediaController?.let { controller ->
+            val args = Bundle().apply {
+                putInt(BeatzPlaybackService.EXTRA_CROSSFADE_MS, currentCrossfadeMs.toInt())
+            }
+            controller.sendCustomCommand(
+                SessionCommand(BeatzPlaybackService.ACTION_SET_CROSSFADE, Bundle.EMPTY),
+                args
+            )
+            if (safe == 0) {
+                runCatching { controller.volume = 1f }
+            }
         }
         _snapshot.update { it.copy(crossfadeSeconds = safe) }
     }
@@ -390,6 +424,17 @@ class PlaybackController(private val context: Context) {
         )
     }
 
+    fun setAutoSwitchEqByDevice(enabled: Boolean) {
+        val controller = mediaController ?: return
+        val args = Bundle().apply {
+            putBoolean(BeatzPlaybackService.EXTRA_AUTO_SWITCH_EQ, enabled)
+        }
+        controller.sendCustomCommand(
+            SessionCommand(BeatzPlaybackService.ACTION_SET_DEVICE_AUTO_SWITCH, Bundle.EMPTY),
+            args
+        )
+    }
+
     fun setPlayerVolume(volume: Float) {
         runCatching {
             mediaController?.volume = volume.coerceIn(0f, 1f)
@@ -417,18 +462,23 @@ class PlaybackController(private val context: Context) {
             val controller = mediaController ?: return
             // Clear A-B loop when changing tracks
             _snapshot.update { it.copy(loopStartMs = null, loopEndMs = null) }
-            val autoAdvance = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
+            val crossfadeSeq = controller.sessionExtras.getLong(BeatzPlaybackService.EXTRA_CROSSFADE_SEQ, 0L)
+            val isCrossfadeSwap = lastCrossfadeSeq >= 0L && crossfadeSeq > lastCrossfadeSeq
+            if (crossfadeSeq > lastCrossfadeSeq) {
+                lastCrossfadeSeq = crossfadeSeq
+            }
+            val autoAdvance = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
+                (isCrossfadeSwap && reason != Player.MEDIA_ITEM_TRANSITION_REASON_SEEK)
             val isRepeatOne = reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
             if (isRepeatOne) {
                 onRepeatOneCycle?.invoke()
             }
             if (autoAdvance) {
                 lastAutoTransitionTimestamp = System.currentTimeMillis()
-            } else if (!isRepeatOne) {
-                runCatching { controller.volume = 1f }
             }
             if (autoAdvance && pendingStopAfterTrack) {
                 pendingStopAfterTrack = false
+                setStopAfterCurrentTrack(false)
                 controller.pause()
                 controller.seekTo(0L)
                 runCatching { controller.volume = 1f }
@@ -456,25 +506,7 @@ class PlaybackController(private val context: Context) {
                         controller.seekTo(loopA)
                         pos = loopA
                     }
-                    // Smooth crossfade volume ramp on track ends & auto-starts
-                    if (controller.isPlaying && currentCrossfadeMs > 0L && dur > currentCrossfadeMs * 2L) {
-                        val remaining = (dur - pos).coerceAtLeast(0L)
-                        val elapsedSinceAuto = System.currentTimeMillis() - lastAutoTransitionTimestamp
-                        val targetVolume = when {
-                            remaining in 0L..currentCrossfadeMs -> {
-                                val frac = (remaining.toFloat() / currentCrossfadeMs.toFloat()).coerceIn(0f, 1f)
-                                0.12f + 0.88f * frac
-                            }
-                            elapsedSinceAuto in 0L..currentCrossfadeMs && pos < currentCrossfadeMs -> {
-                                val frac = (pos.toFloat() / currentCrossfadeMs.toFloat()).coerceIn(0f, 1f)
-                                0.12f + 0.88f * frac
-                            }
-                            else -> 1f
-                        }
-                        runCatching { controller.volume = targetVolume }
-                    } else if (controller.volume < 0.99f) {
-                        runCatching { controller.volume = 1f }
-                    }
+                    // True dual-deck equal-power crossfade now runs inside BeatzPlaybackService.
 
                     // Count play once when playing a track past 1 second
                     val currentId = controller.currentMediaItem?.mediaId
@@ -504,6 +536,9 @@ class PlaybackController(private val context: Context) {
     }
 
     private fun syncSnapshotFrom(controller: MediaController) {
+        if (lastCrossfadeSeq < 0L) {
+            lastCrossfadeSeq = controller.sessionExtras.getLong(BeatzPlaybackService.EXTRA_CROSSFADE_SEQ, 0L)
+        }
         val repeat = when (controller.repeatMode) {
             Player.REPEAT_MODE_ALL -> RepeatModeOption.ALL
             Player.REPEAT_MODE_ONE -> RepeatModeOption.ONE

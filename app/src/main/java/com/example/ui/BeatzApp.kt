@@ -9,12 +9,19 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import com.example.ui.components.horizontalTabSwipe
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -131,8 +138,11 @@ import com.example.ui.screens.BeatzStatsSummary
 import com.example.ui.screens.FoldersScreen
 import com.example.ui.screens.PlaylistsScreen
 import com.example.ui.screens.QueuesScreen
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
+import com.example.ui.components.QuickQueueSwitcherSheet
 import com.example.ui.components.UnifiedSearchOverlay
+import com.example.ui.screens.EqualizerProfilesScreen
 import com.example.ui.screens.SettingsPowerSections
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.WrapScreen
@@ -164,6 +174,8 @@ fun BeatzApp(viewModel: BeatzViewModel) {
 
     // Modal states
     var showEqDialog by remember { mutableStateOf(false) }
+    var eqDialogInitialDeviceKey by remember { mutableStateOf<String?>(null) }
+    var showEqProfiles by remember { mutableStateOf(false) }
     var showSleepDialog by remember { mutableStateOf(false) }
     var showEditLyrics by remember { mutableStateOf(false) }
     var showBookmarksDialog by remember { mutableStateOf(false) }
@@ -171,6 +183,8 @@ fun BeatzApp(viewModel: BeatzViewModel) {
     var showSettings by remember { mutableStateOf(false) }
     var showWrap by remember { mutableStateOf(false) }
     var showUnifiedSearch by remember { mutableStateOf(false) }
+    var showQuickQueueSwitcher by remember { mutableStateOf(false) }
+    var showTopMoreMenu by remember { mutableStateOf(false) }
     var editingTrack by remember { mutableStateOf<TrackEntity?>(null) }
     var fileInfoTrack by remember { mutableStateOf<TrackEntity?>(null) }
     var queuePickerTrack by remember { mutableStateOf<TrackEntity?>(null) }
@@ -239,6 +253,18 @@ fun BeatzApp(viewModel: BeatzViewModel) {
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) viewModel.importM3uPlaylist(context, uri)
+    }
+
+    val eqProfilesExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) viewModel.exportDeviceProfilesBackup(context, uri)
+    }
+
+    val eqProfilesImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importDeviceProfilesBackup(context, uri)
     }
 
     var showAudioPermRationale by remember { mutableStateOf(false) }
@@ -379,11 +405,29 @@ fun BeatzApp(viewModel: BeatzViewModel) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val isWide = maxWidth >= 600.dp
 
-            val mainContent: @Composable (Modifier) -> Unit = { contentMod ->
+            val haptics = LocalHapticFeedback.current
+            val mainContent: @Composable (Modifier, androidx.compose.ui.unit.Dp) -> Unit = { contentMod, nowPlayingTopPad ->
                 Box(
                     modifier = contentMod
                         .fillMaxSize()
                         .background(if (glass.enabled) Color.Transparent else MaterialTheme.colorScheme.background)
+                        .horizontalTabSwipe(
+                            enabled = !state.isLoading && visibleTabs.size > 1,
+                            onSwipeLeft = {
+                                val idx = visibleTabs.indexOf(state.activeTab)
+                                if (idx in 0 until visibleTabs.lastIndex) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.selectTab(visibleTabs[idx + 1])
+                                }
+                            },
+                            onSwipeRight = {
+                                val idx = visibleTabs.indexOf(state.activeTab)
+                                if (idx > 0) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.selectTab(visibleTabs[idx - 1])
+                                }
+                            }
+                        )
                 ) {
                 if (state.isLoading) {
                     CircularProgressIndicator(
@@ -407,7 +451,25 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                                 trackColor = MaterialTheme.colorScheme.primaryContainer
                             )
                         }
-                        when (state.activeTab) {
+                        AnimatedContent(
+                            targetState = state.activeTab,
+                            transitionSpec = {
+                                val fromIdx = visibleTabs.indexOf(initialState)
+                                val toIdx = visibleTabs.indexOf(targetState)
+                                val forward = toIdx >= fromIdx
+                                val offsetFactor = 0.16f
+                                (slideInHorizontally(tween(190)) { width ->
+                                    val shift = (width * offsetFactor).toInt()
+                                    if (forward) shift else -shift
+                                } + fadeIn(tween(180))) togetherWith
+                                    (slideOutHorizontally(tween(170)) { width ->
+                                        val shift = (width * offsetFactor).toInt()
+                                        if (forward) -shift else shift
+                                    } + fadeOut(tween(140)))
+                            },
+                            label = "main_tab_slide"
+                        ) { targetTab ->
+                        when (targetTab) {
                             BeatzTab.NOW_PLAYING -> {
                                 val current = state.currentTrack
                                 val activeTracks = state.activeQueue?.tracks.orEmpty()
@@ -466,7 +528,27 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                                         onJumpToFolder = viewModel::jumpToFolder,
                                         onOpenFileInfo = { fileInfoTrack = current },
                                         onSetRepeatOneCount = viewModel::setRepeatOneTargetCount,
-                                        onRateTrack = { r -> viewModel.setTrackRating(current.id, r) }
+                                        onRateTrack = { r -> viewModel.setTrackRating(current.id, r) },
+                                        activeAudioProfileLabel = if (state.preferences.autoSwitchEqByDevice) {
+                                            state.preferences.activeAudioDeviceName
+                                        } else {
+                                            "Manual EQ"
+                                        },
+                                        activeAudioProfileCategory = when (state.preferences.activeAudioDeviceKey) {
+                                            com.example.data.local.AudioDeviceProfileCodec.KEY_WIRED -> com.example.data.local.AudioDeviceCategory.WIRED
+                                            com.example.data.local.AudioDeviceProfileCodec.KEY_SPEAKER -> com.example.data.local.AudioDeviceCategory.SPEAKER
+                                            else -> com.example.data.local.AudioDeviceCategory.BLUETOOTH
+                                        },
+                                        activeAudioProfilePreset = if (state.preferences.eqEnabled) {
+                                            state.preferences.eqPreset.displayName
+                                        } else {
+                                            "Off"
+                                        },
+                                        onOpenEqualizer = {
+                                            eqDialogInitialDeviceKey = state.preferences.activeAudioDeviceKey
+                                            showEqDialog = true
+                                        },
+                                        topContentPadding = nowPlayingTopPad
                                     )
                                 } else {
                                     NowPlayingEmptyState(
@@ -671,20 +753,40 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                                 )
                             }
                         }
+                        }
                     }
                 }
             }
         }
+
+        val isNowPlayingTab = state.activeTab == BeatzTab.NOW_PLAYING && state.currentTrack != null
+        val topFadeBase = if (glass.enabled) glass.barFill else MaterialTheme.colorScheme.background
 
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             snackbarHost = { SnackbarHost(snackbarHostState) },
             containerColor = if (glass.enabled) Color.Transparent else MaterialTheme.colorScheme.background,
             topBar = {
-                Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (isNowPlayingTab) Modifier
+                            else Modifier.background(
+                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    colors = listOf(
+                                        topFadeBase,
+                                        topFadeBase.copy(alpha = 0.88f),
+                                        Color.Transparent
+                                    )
+                                )
+                            )
+                        )
+                ) {
                     TopAppBar(
                         colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = glassBarColor(MaterialTheme.colorScheme.surface),
+                            containerColor = Color.Transparent,
+                            scrolledContainerColor = Color.Transparent,
                             titleContentColor = MaterialTheme.colorScheme.onSurface
                         ),
                     title = {
@@ -756,30 +858,6 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                             )
                         }
 
-                        IconButton(
-                            onClick = { showEqDialog = true },
-                            modifier = Modifier.testTag("topbar_eq_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.GraphicEq,
-                                contentDescription = "Open equalizer",
-                                tint = if (state.preferences.eqEnabled) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        IconButton(
-                            onClick = { showSleepDialog = true },
-                            modifier = Modifier.testTag("topbar_sleep_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Timer,
-                                contentDescription = "Sleep timer",
-                                tint = if (state.sleepTimer.isActive) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
                         Box {
                             IconButton(
                                 onClick = { showImportMenu = true },
@@ -795,7 +873,7 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                                 expanded = showImportMenu,
                                 onDismissRequest = { showImportMenu = false },
                                 containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainerHigh),
-                                modifier = Modifier.glassBorderOnly(RoundedCornerShape(4.dp))
+                                shape = RoundedCornerShape(16.dp)
                             ) {
                                 DropdownMenuItem(
                                     text = { Text("Scan Device Music") },
@@ -832,21 +910,76 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                             }
                         }
 
-                        IconButton(
-                            onClick = { showSettings = true },
-                            modifier = Modifier.testTag("topbar_settings_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Settings,
-                                contentDescription = "Settings",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        Box {
+                            IconButton(
+                                onClick = { showTopMoreMenu = true },
+                                modifier = Modifier.testTag("topbar_more_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.MoreVert,
+                                    contentDescription = "Audio and app options",
+                                    tint = if (state.preferences.eqEnabled || state.sleepTimer.isActive) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showTopMoreMenu,
+                                onDismissRequest = { showTopMoreMenu = false },
+                                containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                shape = RoundedCornerShape(16.dp)
+                            ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(if (state.preferences.eqEnabled) "Equalizer (On)" else "Equalizer")
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.GraphicEq,
+                                            contentDescription = null,
+                                            tint = if (state.preferences.eqEnabled) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    },
+                                    onClick = {
+                                        showTopMoreMenu = false
+                                        showEqDialog = true
+                                    },
+                                    modifier = Modifier.testTag("topbar_eq_button")
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(if (state.sleepTimer.isActive) "Sleep Timer (Active)" else "Sleep Timer")
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.Timer,
+                                            contentDescription = null,
+                                            tint = if (state.sleepTimer.isActive) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    },
+                                    onClick = {
+                                        showTopMoreMenu = false
+                                        showSleepDialog = true
+                                    },
+                                    modifier = Modifier.testTag("topbar_sleep_button")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Settings") },
+                                    leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                                    onClick = {
+                                        showTopMoreMenu = false
+                                        showSettings = true
+                                    },
+                                    modifier = Modifier.testTag("topbar_settings_button")
+                                )
+                            }
                         }
                     }
                 )
-                    if (glass.enabled) {
-                        HorizontalDivider(color = glassDividerColor())
-                    }
                 }
             },
             bottomBar = {
@@ -864,7 +997,6 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                             exit = shrinkVertically(tween(180)) + fadeOut(tween(160))
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
-                                HorizontalDivider(color = glassDividerColor())
                                 MiniPlayerBar(
                                     track = state.currentTrack,
                                     queueName = activeQueueName,
@@ -875,15 +1007,13 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                                     onTogglePlay = viewModel::togglePlayPause,
                                     onNext = viewModel::skipNext,
                                     onPrevious = viewModel::skipPrevious,
-                                    onDismiss = viewModel::dismissMiniPlayer
+                                    onDismiss = viewModel::dismissMiniPlayer,
+                                    onQueueClick = { showQuickQueueSwitcher = true }
                                 )
                             }
                         }
-                        if (glass.enabled) {
-                            HorizontalDivider(color = glassDividerColor())
-                        }
                         NavigationBar(
-                            containerColor = glassBarColor(MaterialTheme.colorScheme.surface),
+                            containerColor = if (glass.enabled) glass.barFill.copy(alpha = 0.55f) else MaterialTheme.colorScheme.background,
                             tonalElevation = 0.dp
                         ) {
                             visibleTabs.forEach { tab ->
@@ -923,10 +1053,15 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(innerPadding)
+                        .padding(
+                            start = innerPadding.calculateLeftPadding(androidx.compose.ui.platform.LocalLayoutDirection.current),
+                            end = innerPadding.calculateRightPadding(androidx.compose.ui.platform.LocalLayoutDirection.current),
+                            top = if (isNowPlayingTab) 0.dp else innerPadding.calculateTopPadding(),
+                            bottom = innerPadding.calculateBottomPadding()
+                        )
                 ) {
                     NavigationRail(
-                        containerColor = glassBarColor(MaterialTheme.colorScheme.surface),
+                        containerColor = if (glass.enabled) glass.barFill.copy(alpha = 0.55f) else Color.Transparent,
                         modifier = Modifier
                             .fillMaxHeight()
                             .navigationBarsPadding()
@@ -959,7 +1094,7 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                             .weight(1f)
                             .fillMaxHeight()
                     ) {
-                        mainContent(Modifier.weight(1f))
+                        mainContent(Modifier.weight(1f), if (isNowPlayingTab) innerPadding.calculateTopPadding() else 0.dp)
                         AnimatedVisibility(
                             visible = state.currentTrack != null &&
                                 !state.isMiniPlayerDismissed &&
@@ -968,7 +1103,6 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                             exit = shrinkVertically(tween(180)) + fadeOut(tween(160))
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
-                                HorizontalDivider(color = glassDividerColor())
                                 MiniPlayerBar(
                                     track = state.currentTrack,
                                     queueName = activeQueueName,
@@ -980,6 +1114,7 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                                     onNext = viewModel::skipNext,
                                     onPrevious = viewModel::skipPrevious,
                                     onDismiss = viewModel::dismissMiniPlayer,
+                                    onQueueClick = { showQuickQueueSwitcher = true },
                                     modifier = Modifier.navigationBarsPadding()
                                 )
                             }
@@ -987,7 +1122,17 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                     }
                 }
             } else {
-                mainContent(Modifier.padding(innerPadding))
+                val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
+                val appliedMod = if (isNowPlayingTab) {
+                    Modifier.padding(
+                        start = innerPadding.calculateLeftPadding(layoutDirection),
+                        end = innerPadding.calculateRightPadding(layoutDirection),
+                        bottom = innerPadding.calculateBottomPadding()
+                    )
+                } else {
+                    Modifier.padding(innerPadding)
+                }
+                mainContent(appliedMod, if (isNowPlayingTab) innerPadding.calculateTopPadding() else 0.dp)
             }
         }
     }
@@ -1042,7 +1187,10 @@ fun BeatzApp(viewModel: BeatzViewModel) {
             onToggleSkipSilence = viewModel::toggleSkipSilence,
             onSelectSpeed = viewModel::setPlaybackSpeed,
             onSelectPitch = viewModel::setPlaybackPitch,
-            onOpenEqualizer = { showEqDialog = true },
+            onOpenEqualizer = {
+                eqDialogInitialDeviceKey = state.preferences.activeAudioDeviceKey
+                showEqDialog = true
+            },
             onRescanFolders = viewModel::rescanSavedFolders,
             onImportFolder = launchFolderPicker,
             onImportFiles = launchFilePicker,
@@ -1050,6 +1198,14 @@ fun BeatzApp(viewModel: BeatzViewModel) {
             onOpenWrap = { showWrap = true },
             hasAudioPermission = audioPermissionGranted,
             onScanDeviceMusic = startScanDeviceMusic,
+            eqProfilesSummary = run {
+                val count = com.example.data.local.AudioDeviceProfileCodec.parseMap(
+                    state.preferences.deviceAudioProfilesJson
+                ).size
+                val status = if (state.preferences.autoSwitchEqByDevice) "Auto-switch on" else "Manual"
+                "$count device profile(s) • $status"
+            },
+            onOpenEqProfiles = { showEqProfiles = true },
             onDismiss = { showSettings = false },
             powerSectionsContent = {
                 SettingsPowerSections(
@@ -1101,7 +1257,53 @@ fun BeatzApp(viewModel: BeatzViewModel) {
         )
     }
 
+    if (showEqProfiles) {
+        val deviceProfiles = remember(
+            state.preferences.deviceAudioProfilesJson,
+            state.preferences.activeAudioDeviceKey
+        ) {
+            val map = com.example.data.local.AudioDeviceProfileCodec.parseMap(
+                state.preferences.deviceAudioProfilesJson
+            )
+            com.example.data.local.AudioDeviceProfileCodec.orderedList(
+                map,
+                state.preferences.activeAudioDeviceKey
+            )
+        }
+        EqualizerProfilesScreen(
+            profiles = deviceProfiles,
+            activeDeviceKey = state.preferences.activeAudioDeviceKey,
+            activeDeviceName = state.preferences.activeAudioDeviceName,
+            autoSwitchByDevice = state.preferences.autoSwitchEqByDevice,
+            onToggleAutoSwitch = viewModel::setAutoSwitchEqByDevice,
+            onTuneProfile = { key ->
+                eqDialogInitialDeviceKey = key
+                showEqDialog = true
+            },
+            onRenameProfile = viewModel::renameDeviceAudioProfile,
+            onResetProfile = viewModel::resetDeviceAudioProfile,
+            onDeleteProfile = viewModel::deleteDeviceAudioProfile,
+            onExportBackup = { eqProfilesExportLauncher.launch("beatz_eq_profiles.json") },
+            onImportBackup = {
+                eqProfilesImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+            },
+            onDismiss = { showEqProfiles = false }
+        )
+    }
+
     if (showEqDialog) {
+        val deviceProfiles = remember(
+            state.preferences.deviceAudioProfilesJson,
+            state.preferences.activeAudioDeviceKey
+        ) {
+            val map = com.example.data.local.AudioDeviceProfileCodec.parseMap(
+                state.preferences.deviceAudioProfilesJson
+            )
+            com.example.data.local.AudioDeviceProfileCodec.orderedList(
+                map,
+                state.preferences.activeAudioDeviceKey
+            )
+        }
         EqualizerDialog(
             enabled = state.preferences.eqEnabled,
             activePreset = state.preferences.eqPreset,
@@ -1115,11 +1317,23 @@ fun BeatzApp(viewModel: BeatzViewModel) {
             onBassBoostChange = viewModel::setBassBoostStrength,
             onVirtualizerChange = viewModel::setVirtualizerStrength,
             onLoudnessChange = viewModel::setLoudnessGainMb,
-            onDismiss = { showEqDialog = false },
+            onDismiss = {
+                showEqDialog = false
+                eqDialogInitialDeviceKey = null
+            },
             preampDb = state.preferences.preampDb,
             audioBalance = state.preferences.audioBalance,
             monoAudioEnabled = state.preferences.monoAudioEnabled,
-            onAudioPrecisionChange = viewModel::setAudioPrecision
+            onAudioPrecisionChange = viewModel::setAudioPrecision,
+            autoSwitchByDevice = state.preferences.autoSwitchEqByDevice,
+            activeDeviceKey = state.preferences.activeAudioDeviceKey,
+            activeDeviceName = state.preferences.activeAudioDeviceName,
+            deviceProfiles = deviceProfiles,
+            onToggleAutoSwitchByDevice = viewModel::setAutoSwitchEqByDevice,
+            onUpdateDeviceProfile = viewModel::updateDeviceAudioProfile,
+            onResetDeviceProfile = viewModel::resetDeviceAudioProfile,
+            onDeleteDeviceProfile = viewModel::deleteDeviceAudioProfile,
+            initialDeviceKey = eqDialogInitialDeviceKey
         )
     }
 
@@ -1422,6 +1636,18 @@ fun BeatzApp(viewModel: BeatzViewModel) {
             },
             onOpenPlaylistsTab = { viewModel.selectTab(BeatzTab.PLAYLISTS) },
             onDismiss = { showUnifiedSearch = false }
+        )
+    }
+
+    if (showQuickQueueSwitcher) {
+        QuickQueueSwitcherSheet(
+            queues = state.queues,
+            activeQueueId = state.activeQueueId,
+            isPlaying = state.playback.isPlaying,
+            onSelectQueue = viewModel::switchQueue,
+            onCreateQueue = { showCreateQueueDialog = true },
+            onManageQueues = { viewModel.selectTab(BeatzTab.QUEUES) },
+            onDismiss = { showQuickQueueSwitcher = false }
         )
     }
 }

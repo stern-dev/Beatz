@@ -181,7 +181,6 @@ fun WrapScreen(
                                 )
                             }
                         }
-                        HorizontalDivider(color = glassDividerColor())
                     }
                 }
 
@@ -546,12 +545,6 @@ fun WrapScreen(
                                                         )
                                                     }
                                                 }
-                                                if (idx < summary.topTracks.lastIndex) {
-                                                    HorizontalDivider(
-                                                        color = glassDividerColor(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                                                        modifier = Modifier.padding(start = 102.dp)
-                                                    )
-                                                }
                                             }
                                         }
                                     }
@@ -624,12 +617,6 @@ fun WrapScreen(
                                                         text = "${stat.playCount} plays",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
-                                                }
-                                                if (idx < summary.topArtists.lastIndex) {
-                                                    HorizontalDivider(
-                                                        color = glassDividerColor(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                                                        modifier = Modifier.padding(start = 102.dp)
                                                     )
                                                 }
                                             }
@@ -705,12 +692,6 @@ fun WrapScreen(
                                                         text = "${stat.playCount} plays",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
-                                                }
-                                                if (idx < summary.topAlbums.lastIndex) {
-                                                    HorizontalDivider(
-                                                        color = glassDividerColor(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                                                        modifier = Modifier.padding(start = 102.dp)
                                                     )
                                                 }
                                             }

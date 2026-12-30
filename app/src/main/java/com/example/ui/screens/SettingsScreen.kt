@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,6 +39,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
@@ -58,7 +64,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -72,6 +83,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.ui.theme.AppTheme
 import com.example.ui.theme.GlassAmbientBackdrop
 import com.example.ui.theme.glassBarColor
+import com.example.ui.theme.glassContainerColor
 import com.example.ui.theme.glassDividerColor
 import com.example.ui.theme.glassPanel
 import kotlin.math.abs
@@ -128,6 +140,8 @@ fun SettingsScreen(
     onOpenWrap: () -> Unit = {},
     hasAudioPermission: Boolean = false,
     onScanDeviceMusic: () -> Unit = {},
+    eqProfilesSummary: String = "",
+    onOpenEqProfiles: () -> Unit = {},
     powerSectionsContent: (@Composable () -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
@@ -173,7 +187,6 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
-                        HorizontalDivider(color = glassDividerColor())
                     }
                 }
 
@@ -183,13 +196,24 @@ fun SettingsScreen(
                         .fillMaxSize()
                         .widthIn(max = 680.dp)
                         .align(Alignment.TopCenter),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     // 1. APPEARANCE & THEMES
                     item {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            SectionLabel("APPEARANCE", Icons.Default.Palette)
+                        val appearanceSummary = buildList {
+                            add(selectedTheme.displayName)
+                            if (amoledBlackEnabled && selectedTheme.isDark) add("AMOLED")
+                            if (glassmorphismEnabled) add("Glass")
+                            if (vinylArtworkStyle) add("Vinyl")
+                        }.joinToString(" • ")
+                        CollapsibleSettingsCategory(
+                            title = "Appearance",
+                            subtitle = appearanceSummary,
+                            icon = Icons.Default.Palette,
+                            initiallyExpanded = true,
+                            testTag = "settings_cat_appearance"
+                        ) {
                             SettingsCard {
                                 Column(
                                     modifier = Modifier.padding(top = 14.dp, bottom = 6.dp),
@@ -213,7 +237,7 @@ fun SettingsScreen(
                                             )
                                         }
                                     }
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    HorizontalDivider(color = glassDividerColor())
                                     val amoledApplies = selectedTheme.isDark
                                     Row(
                                         modifier = Modifier
@@ -341,8 +365,17 @@ fun SettingsScreen(
 
                     // 2. AUDIO ENGINE
                     item {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            SectionLabel("AUDIO ENGINE", Icons.Default.GraphicEq)
+                        val audioSummary = buildList {
+                            add(if (crossfadeSeconds == 0) "No crossfade" else "Crossfade ${crossfadeSeconds}s")
+                            add("${playbackSpeed}× speed")
+                            if (eqEnabled) add("EQ on")
+                        }.joinToString(" • ")
+                        CollapsibleSettingsCategory(
+                            title = "Audio Engine",
+                            subtitle = audioSummary,
+                            icon = Icons.Default.GraphicEq,
+                            testTag = "settings_cat_audio"
+                        ) {
                             SettingsCard {
                                 Column(modifier = Modifier.padding(vertical = 8.dp)) {
                                     // Crossfade
@@ -381,7 +414,7 @@ fun SettingsScreen(
                                         }
                                     }
 
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    HorizontalDivider(color = glassDividerColor())
 
                                     // Skip Silence
                                     Row(
@@ -577,7 +610,7 @@ fun SettingsScreen(
                                         }
                                     }
 
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    HorizontalDivider(color = glassDividerColor())
 
                                     // Pitch
                                     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -613,7 +646,7 @@ fun SettingsScreen(
                                         }
                                     }
 
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    HorizontalDivider(color = glassDividerColor())
 
                                     // Equalizer shortcut
                                     SettingsActionRow(
@@ -625,6 +658,19 @@ fun SettingsScreen(
                                         onClick = onOpenEqualizer,
                                         modifier = Modifier.testTag("settings_open_eq_row")
                                     )
+
+                                    HorizontalDivider(color = glassDividerColor())
+
+                                    // Dedicated Equalizer Profiles screen shortcut
+                                    SettingsActionRow(
+                                        icon = Icons.Default.Headphones,
+                                        title = "Equalizer Profiles",
+                                        subtitle = eqProfilesSummary.ifBlank {
+                                            "Manage, rename & backup per-device EQ profiles"
+                                        },
+                                        onClick = onOpenEqProfiles,
+                                        modifier = Modifier.testTag("settings_open_eq_profiles_row")
+                                    )
                                 }
                             }
                         }
@@ -632,8 +678,12 @@ fun SettingsScreen(
 
                     // 3. LIBRARY MANAGEMENT
                     item {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            SectionLabel("LIBRARY MANAGEMENT", Icons.Default.CreateNewFolder)
+                        CollapsibleSettingsCategory(
+                            title = "Library Management",
+                            subtitle = "${stats.totalTracks} tracks • ${stats.savedFoldersCount} linked folders",
+                            icon = Icons.Default.CreateNewFolder,
+                            testTag = "settings_cat_library"
+                        ) {
                             SettingsCard {
                                 Column {
                                     SettingsActionRow(
@@ -653,7 +703,7 @@ fun SettingsScreen(
                                         },
                                         modifier = Modifier.testTag("settings_rescan_folders_row")
                                     )
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    HorizontalDivider(color = glassDividerColor())
                                     SettingsActionRow(
                                         icon = Icons.Default.FolderOpen,
                                         title = "Scan Device Music",
@@ -664,7 +714,7 @@ fun SettingsScreen(
                                         },
                                         modifier = Modifier.testTag("settings_scan_device_music_row")
                                     )
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    HorizontalDivider(color = glassDividerColor())
                                     SettingsActionRow(
                                         icon = Icons.Default.CreateNewFolder,
                                         title = "Pick Subfolder (+ .lrc)",
@@ -675,7 +725,7 @@ fun SettingsScreen(
                                         },
                                         modifier = Modifier.testTag("settings_import_folder_row")
                                     )
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    HorizontalDivider(color = glassDividerColor())
                                     SettingsActionRow(
                                         icon = Icons.Default.AudioFile,
                                         title = "Add Audio Files",
@@ -754,8 +804,12 @@ fun SettingsScreen(
 
                     // 4. PLAYBACK STATS & APP INFO
                     item {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            SectionLabel("STATS & ABOUT", Icons.Default.Shield)
+                        CollapsibleSettingsCategory(
+                            title = "Stats & About",
+                            subtitle = "${stats.favoritesCount} favorites • ${stats.queuesCount} queues • Beatz v1.0",
+                            icon = Icons.Default.Shield,
+                            testTag = "settings_cat_stats"
+                        ) {
                             SettingsCard {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
@@ -870,6 +924,89 @@ fun SettingsScreen(
             }
         }
     }
+    }
+}
+
+@Composable
+internal fun CollapsibleSettingsCategory(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    initiallyExpanded: Boolean = false,
+    testTag: String = "",
+    content: @Composable () -> Unit
+) {
+    var expanded by remember { mutableStateOf(initiallyExpanded) }
+    val chevronRotation by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        label = "cat_chevron_$title"
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Surface(
+            onClick = { expanded = !expanded },
+            shape = RoundedCornerShape(16.dp),
+            color = glassContainerColor(
+                if (expanded) MaterialTheme.colorScheme.surfaceContainerHigh
+                else MaterialTheme.colorScheme.surfaceContainer
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Default.ExpandMore,
+                    contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .rotate(chevronRotation)
+                )
+            }
+        }
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            content()
+        }
     }
 }
 

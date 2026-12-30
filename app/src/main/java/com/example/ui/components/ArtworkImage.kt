@@ -57,8 +57,7 @@ fun ArtworkImage(
                         MaterialTheme.colorScheme.primaryContainer
                     )
                 )
-            )
-            .border(0.75.dp, MaterialTheme.colorScheme.outlineVariant, shape),
+            ),
         contentAlignment = Alignment.Center
     ) {
         Text(

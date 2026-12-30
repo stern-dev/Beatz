@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -70,8 +71,14 @@ import androidx.compose.material.icons.automirrored.filled.Sort
 import com.example.data.local.CollectionSortOption
 import com.example.data.local.PlaylistWithTracks
 import com.example.data.local.SmartPlaylistType
+import androidx.compose.runtime.rememberCoroutineScope
 import com.example.data.local.TrackEntity
+import com.example.ui.components.AutoScrollToActiveEffect
+import com.example.ui.components.CollectionHeroHeader
+import com.example.ui.components.JumpToPlayingPill
 import com.example.ui.components.TrackRow
+import com.example.ui.components.rememberActiveTrackDirection
+import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import com.example.ui.theme.glassBorderOnly
@@ -130,40 +137,31 @@ fun PlaylistsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 IconButton(onClick = { activeCustomSmartId = null }) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to playlists")
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = activeCustomSmart.name,
-                        style = MaterialTheme.typography.titleLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${smartTracks.size} track(s) • Rule list",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
                 IconButton(onClick = { onEditSmartPlaylistClick(activeCustomSmart) }) {
                     Icon(Icons.Default.Edit, contentDescription = "Edit rules", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                IconButton(
-                    onClick = { onPlayTracksNow(smartTracks, 0) },
-                    enabled = smartTracks.isNotEmpty()
-                ) {
-                    Icon(
-                        Icons.Default.PlayArrow,
-                        contentDescription = "Play smart list",
-                        tint = if (smartTracks.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                    )
-                }
             }
-            HorizontalDivider(color = glassDividerColor())
+            CollectionHeroHeader(
+                title = activeCustomSmart.name,
+                subtitlePrefix = "Smart Rules",
+                tracks = smartTracks,
+                fallbackIcon = Icons.Default.AutoAwesome,
+                onPlayAll = { onPlayTracksNow(smartTracks, 0) },
+                onShufflePlay = {
+                    if (smartTracks.isNotEmpty()) onPlayTracksNow(smartTracks.shuffled(), 0)
+                },
+                onQueueAll = { onQueueTracks(smartTracks, activeCustomSmart.name) },
+                playButtonTestTag = "smart_playlist_play_all_button",
+                shuffleButtonTestTag = "smart_playlist_shuffle_button"
+            )
+            Spacer(modifier = Modifier.height(2.dp))
             if (smartTracks.isEmpty()) {
                 Column(
                     modifier = Modifier.fillMaxSize().padding(24.dp),
@@ -179,30 +177,62 @@ fun PlaylistsScreen(
                     )
                 }
             } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 16.dp)
-                ) {
-                    itemsIndexed(smartTracks, key = { idx, t -> "csmart_${idx}_${t.id}" }) { index, track ->
-                        TrackRow(
-                            track = track,
-                            isActive = track.id == currentTrackId,
-                            isPlaying = track.id == currentTrackId && isPlaying,
-                            hasSyncedLyrics = track.id in lyricsTrackIds,
-                            compact = compactListMode,
-                            onClick = { onPlayTracksNow(smartTracks, index) },
-                            onToggleFavorite = { onToggleFavorite(track) },
-                            onEditInfo = { onEditInfo(track) },
-                            onJumpToAlbum = { onJumpToAlbum(track.displayAlbum) },
-                            onJumpToArtist = { onJumpToArtist(track.displayArtist) },
-                            onJumpToFolder = { onJumpToFolder(track.folderPath) },
-                            onOpenFileInfo = { onOpenFileInfo(track) }
-                        )
-                        HorizontalDivider(
-                            color = glassDividerColor(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                            modifier = Modifier.padding(start = if (compactListMode) 62.dp else 74.dp)
-                        )
+                val smartListState = rememberLazyListState()
+                val smartScope = rememberCoroutineScope()
+                val smartActiveIdx = remember(smartTracks, currentTrackId) {
+                    if (currentTrackId == null) -1 else smartTracks.indexOfFirst { it.id == currentTrackId }
+                }
+                AutoScrollToActiveEffect(
+                    listState = smartListState,
+                    scopeKey = "csmart_${activeCustomSmart.id}",
+                    activeIndex = smartActiveIdx,
+                    itemCount = smartTracks.size,
+                    enabled = true,
+                    previousContextCount = 2
+                )
+                val smartDirection = rememberActiveTrackDirection(
+                    listState = smartListState,
+                    activeIndex = smartActiveIdx,
+                    itemCount = smartTracks.size
+                )
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    LazyColumn(
+                        state = smartListState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = 72.dp)
+                    ) {
+                        itemsIndexed(smartTracks, key = { idx, t -> "csmart_${idx}_${t.id}" }) { index, track ->
+                            TrackRow(
+                                track = track,
+                                isActive = track.id == currentTrackId,
+                                isPlaying = track.id == currentTrackId && isPlaying,
+                                hasSyncedLyrics = track.id in lyricsTrackIds,
+                                compact = compactListMode,
+                                onClick = { onPlayTracksNow(smartTracks, index) },
+                                onToggleFavorite = { onToggleFavorite(track) },
+                                onEditInfo = { onEditInfo(track) },
+                                onJumpToAlbum = { onJumpToAlbum(track.displayAlbum) },
+                                onJumpToArtist = { onJumpToArtist(track.displayArtist) },
+                                onJumpToFolder = { onJumpToFolder(track.folderPath) },
+                                onOpenFileInfo = { onOpenFileInfo(track) }
+                            )
+                        }
                     }
+                    JumpToPlayingPill(
+                        visible = smartTracks.size > 5,
+                        activeIndex = smartActiveIdx,
+                        direction = smartDirection,
+                        onClick = {
+                            smartScope.launch {
+                                val target = (smartActiveIdx - 2).coerceIn(0, smartTracks.lastIndex)
+                                smartListState.animateScrollToItem(target)
+                            }
+                        },
+                        testTag = "smart_playlist_jump_to_playing_pill",
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 16.dp, bottom = 14.dp)
+                    )
                 }
             }
         }
@@ -221,47 +251,32 @@ fun PlaylistsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = { onOpenSmartPlaylist(null) }) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to playlists")
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = selectedSmartPlaylist.title,
-                        style = MaterialTheme.typography.titleLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${smartTracks.size} track(s) • Smart list",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(
-                    onClick = { onQueueTracks(smartTracks, selectedSmartPlaylist.title) },
-                    enabled = smartTracks.isNotEmpty()
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.QueueMusic,
-                        contentDescription = "Add smart list to queue",
-                        tint = if (smartTracks.isNotEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.outline
-                    )
-                }
-                IconButton(
-                    onClick = { onPlayTracksNow(smartTracks, 0) },
-                    enabled = smartTracks.isNotEmpty()
-                ) {
-                    Icon(
-                        Icons.Default.PlayArrow,
-                        contentDescription = "Play smart list",
-                        tint = if (smartTracks.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                    )
-                }
             }
-            HorizontalDivider(color = glassDividerColor())
+            val smartIcon = when (selectedSmartPlaylist) {
+                SmartPlaylistType.FAVORITES -> Icons.Default.Favorite
+                SmartPlaylistType.RECENTLY_PLAYED -> Icons.Default.History
+                SmartPlaylistType.MOST_PLAYED -> Icons.Default.TrendingUp
+            }
+            CollectionHeroHeader(
+                title = selectedSmartPlaylist.title,
+                subtitlePrefix = "Smart List",
+                tracks = smartTracks,
+                fallbackIcon = smartIcon,
+                onPlayAll = { onPlayTracksNow(smartTracks, 0) },
+                onShufflePlay = {
+                    if (smartTracks.isNotEmpty()) onPlayTracksNow(smartTracks.shuffled(), 0)
+                },
+                onQueueAll = { onQueueTracks(smartTracks, selectedSmartPlaylist.title) },
+                playButtonTestTag = "builtin_smart_play_all_button",
+                shuffleButtonTestTag = "builtin_smart_shuffle_button"
+            )
+            Spacer(modifier = Modifier.height(2.dp))
 
             if (smartTracks.isEmpty()) {
                 val emptyHint = when (selectedSmartPlaylist) {
@@ -285,30 +300,62 @@ fun PlaylistsScreen(
                     )
                 }
             } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 16.dp)
-                ) {
-                    itemsIndexed(smartTracks, key = { idx, t -> "smart_${idx}_${t.id}" }) { index, track ->
-                        TrackRow(
-                            track = track,
-                            isActive = track.id == currentTrackId,
-                            isPlaying = track.id == currentTrackId && isPlaying,
-                            hasSyncedLyrics = track.id in lyricsTrackIds,
-                            compact = compactListMode,
-                            onClick = { onPlayTracksNow(smartTracks, index) },
-                            onToggleFavorite = { onToggleFavorite(track) },
-                            onEditInfo = { onEditInfo(track) },
-                            onJumpToAlbum = { onJumpToAlbum(track.displayAlbum) },
-                            onJumpToArtist = { onJumpToArtist(track.displayArtist) },
-                            onJumpToFolder = { onJumpToFolder(track.folderPath) },
-                            onOpenFileInfo = { onOpenFileInfo(track) }
-                        )
-                        HorizontalDivider(
-                            color = glassDividerColor(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                            modifier = Modifier.padding(start = if (compactListMode) 62.dp else 74.dp)
-                        )
+                val builtinListState = rememberLazyListState()
+                val builtinScope = rememberCoroutineScope()
+                val builtinActiveIdx = remember(smartTracks, currentTrackId) {
+                    if (currentTrackId == null) -1 else smartTracks.indexOfFirst { it.id == currentTrackId }
+                }
+                AutoScrollToActiveEffect(
+                    listState = builtinListState,
+                    scopeKey = "smart_${selectedSmartPlaylist.name}",
+                    activeIndex = builtinActiveIdx,
+                    itemCount = smartTracks.size,
+                    enabled = true,
+                    previousContextCount = 2
+                )
+                val builtinDirection = rememberActiveTrackDirection(
+                    listState = builtinListState,
+                    activeIndex = builtinActiveIdx,
+                    itemCount = smartTracks.size
+                )
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    LazyColumn(
+                        state = builtinListState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = 72.dp)
+                    ) {
+                        itemsIndexed(smartTracks, key = { idx, t -> "smart_${idx}_${t.id}" }) { index, track ->
+                            TrackRow(
+                                track = track,
+                                isActive = track.id == currentTrackId,
+                                isPlaying = track.id == currentTrackId && isPlaying,
+                                hasSyncedLyrics = track.id in lyricsTrackIds,
+                                compact = compactListMode,
+                                onClick = { onPlayTracksNow(smartTracks, index) },
+                                onToggleFavorite = { onToggleFavorite(track) },
+                                onEditInfo = { onEditInfo(track) },
+                                onJumpToAlbum = { onJumpToAlbum(track.displayAlbum) },
+                                onJumpToArtist = { onJumpToArtist(track.displayArtist) },
+                                onJumpToFolder = { onJumpToFolder(track.folderPath) },
+                                onOpenFileInfo = { onOpenFileInfo(track) }
+                            )
+                        }
                     }
+                    JumpToPlayingPill(
+                        visible = smartTracks.size > 5,
+                        activeIndex = builtinActiveIdx,
+                        direction = builtinDirection,
+                        onClick = {
+                            builtinScope.launch {
+                                val target = (builtinActiveIdx - 2).coerceIn(0, smartTracks.lastIndex)
+                                builtinListState.animateScrollToItem(target)
+                            }
+                        },
+                        testTag = "builtin_smart_jump_to_playing_pill",
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 16.dp, bottom = 14.dp)
+                    )
                 }
             }
         }
@@ -331,26 +378,13 @@ fun PlaylistsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = { onOpenPlaylist(null) }) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to playlists")
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = activePlaylist.playlist.name,
-                        style = MaterialTheme.typography.titleLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    val reorderHint = if (reorderMode) " • Drag to reorder" else ""
-                    Text(
-                        text = "${activePlaylist.tracks.size} track(s)$reorderHint",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (reorderMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Spacer(modifier = Modifier.weight(1f))
                 if (activePlaylist.tracks.size > 1) {
                     Box {
                         IconButton(
@@ -367,7 +401,7 @@ fun PlaylistsScreen(
                             expanded = sortMenuExpanded,
                             onDismissRequest = { sortMenuExpanded = false },
                             containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainerHigh),
-                            modifier = Modifier.glassBorderOnly(RoundedCornerShape(4.dp))
+                            shape = RoundedCornerShape(16.dp)
                         ) {
                             CollectionSortOption.entries.forEach { opt ->
                                 DropdownMenuItem(
@@ -391,26 +425,22 @@ fun PlaylistsScreen(
                         )
                     }
                 }
-                IconButton(onClick = { onQueuePlaylist(activePlaylist) }) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.QueueMusic,
-                        contentDescription = "Add playlist to queue",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(
-                    onClick = { onPlayTracksNow(activePlaylist.tracks, 0) },
-                    enabled = activePlaylist.tracks.isNotEmpty()
-                ) {
-                    Icon(
-                        Icons.Default.PlayArrow,
-                        contentDescription = "Play playlist",
-                        tint = if (activePlaylist.tracks.isNotEmpty()) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.outline
-                    )
-                }
             }
-            HorizontalDivider(color = glassDividerColor())
+            CollectionHeroHeader(
+                title = activePlaylist.playlist.name,
+                subtitlePrefix = if (reorderMode) "Drag handles to reorder" else "Playlist",
+                tracks = activePlaylist.tracks,
+                fallbackIcon = Icons.AutoMirrored.Filled.PlaylistPlay,
+                onPlayAll = { onPlayTracksNow(activePlaylist.tracks, 0) },
+                onShufflePlay = {
+                    if (activePlaylist.tracks.isNotEmpty()) onPlayTracksNow(activePlaylist.tracks.shuffled(), 0)
+                },
+                onQueueAll = { onQueuePlaylist(activePlaylist) },
+                playButtonTestTag = "playlist_play_all_button",
+                shuffleButtonTestTag = "playlist_shuffle_button",
+                queueButtonTestTag = "playlist_queue_all_button"
+            )
+            Spacer(modifier = Modifier.height(2.dp))
 
             if (activePlaylist.tracks.isEmpty()) {
                 Column(
@@ -429,83 +459,115 @@ fun PlaylistsScreen(
                     )
                 }
             } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 16.dp)
-                ) {
-                    itemsIndexed(activePlaylist.tracks, key = { idx, t -> "${idx}_${t.id}" }) { index, track ->
-                        val isDragging = draggingIndex == index
-                        val dragMod = if (reorderMode) {
-                            Modifier.pointerInput(activePlaylist.tracks.size, index) {
-                                detectVerticalDragGestures(
-                                    onDragStart = {
-                                        draggingIndex = index
-                                        dragAccumulatedY = 0f
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    },
-                                    onVerticalDrag = { change, dragAmount ->
-                                        change.consume()
-                                        dragAccumulatedY += dragAmount
-                                        val cur = draggingIndex ?: return@detectVerticalDragGestures
-                                        if (dragAccumulatedY > rowHeightPx * 0.65f && cur < activePlaylist.tracks.lastIndex) {
-                                            onMoveTrackInPlaylist(activePlaylist.playlist.id, cur, cur + 1)
-                                            draggingIndex = cur + 1
-                                            dragAccumulatedY -= rowHeightPx
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        } else if (dragAccumulatedY < -rowHeightPx * 0.65f && cur > 0) {
-                                            onMoveTrackInPlaylist(activePlaylist.playlist.id, cur, cur - 1)
-                                            draggingIndex = cur - 1
-                                            dragAccumulatedY += rowHeightPx
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                val playlistListState = rememberLazyListState()
+                val playlistScope = rememberCoroutineScope()
+                val playlistActiveIdx = remember(activePlaylist.tracks, currentTrackId) {
+                    if (currentTrackId == null) -1 else activePlaylist.tracks.indexOfFirst { it.id == currentTrackId }
+                }
+                AutoScrollToActiveEffect(
+                    listState = playlistListState,
+                    scopeKey = "playlist_${activePlaylist.playlist.id}",
+                    activeIndex = playlistActiveIdx,
+                    itemCount = activePlaylist.tracks.size,
+                    enabled = !reorderMode,
+                    previousContextCount = 2
+                )
+                val playlistDirection = rememberActiveTrackDirection(
+                    listState = playlistListState,
+                    activeIndex = playlistActiveIdx,
+                    itemCount = activePlaylist.tracks.size
+                )
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    LazyColumn(
+                        state = playlistListState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = 72.dp)
+                    ) {
+                        itemsIndexed(activePlaylist.tracks, key = { idx, t -> "${idx}_${t.id}" }) { index, track ->
+                            val isDragging = draggingIndex == index
+                            val dragMod = if (reorderMode) {
+                                Modifier.pointerInput(activePlaylist.tracks.size, index) {
+                                    detectVerticalDragGestures(
+                                        onDragStart = {
+                                            draggingIndex = index
+                                            dragAccumulatedY = 0f
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        },
+                                        onVerticalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            dragAccumulatedY += dragAmount
+                                            val cur = draggingIndex ?: return@detectVerticalDragGestures
+                                            if (dragAccumulatedY > rowHeightPx * 0.65f && cur < activePlaylist.tracks.lastIndex) {
+                                                onMoveTrackInPlaylist(activePlaylist.playlist.id, cur, cur + 1)
+                                                draggingIndex = cur + 1
+                                                dragAccumulatedY -= rowHeightPx
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            } else if (dragAccumulatedY < -rowHeightPx * 0.65f && cur > 0) {
+                                                onMoveTrackInPlaylist(activePlaylist.playlist.id, cur, cur - 1)
+                                                draggingIndex = cur - 1
+                                                dragAccumulatedY += rowHeightPx
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            draggingIndex = null
+                                            dragAccumulatedY = 0f
+                                        },
+                                        onDragCancel = {
+                                            draggingIndex = null
+                                            dragAccumulatedY = 0f
                                         }
-                                    },
-                                    onDragEnd = {
-                                        draggingIndex = null
-                                        dragAccumulatedY = 0f
-                                    },
-                                    onDragCancel = {
-                                        draggingIndex = null
-                                        dragAccumulatedY = 0f
+                                    )
+                                }
+                            } else Modifier
+                            Box(
+                                modifier = Modifier
+                                    .zIndex(if (isDragging) 1f else 0f)
+                                    .graphicsLayer {
+                                        translationY = if (isDragging) dragAccumulatedY else 0f
+                                        scaleX = if (isDragging) 1.02f else 1f
+                                        scaleY = if (isDragging) 1.02f else 1f
                                     }
+                            ) {
+                                TrackRow(
+                                    track = track,
+                                    isActive = track.id == currentTrackId,
+                                    isPlaying = track.id == currentTrackId && isPlaying,
+                                    hasSyncedLyrics = track.id in lyricsTrackIds,
+                                    compact = compactListMode,
+                                    showReorderControls = reorderMode,
+                                    canMoveUp = index > 0,
+                                    canMoveDown = index < activePlaylist.tracks.lastIndex,
+                                    dragHandleModifier = dragMod,
+                                    onMoveUp = { onMoveTrackInPlaylist(activePlaylist.playlist.id, index, index - 1) },
+                                    onMoveDown = { onMoveTrackInPlaylist(activePlaylist.playlist.id, index, index + 1) },
+                                    onClick = { if (!reorderMode) onPlayTracksNow(activePlaylist.tracks, index) },
+                                    onToggleFavorite = { onToggleFavorite(track) },
+                                    onEditInfo = { onEditInfo(track) },
+                                    onRemove = { onRemoveFromPlaylist(activePlaylist.playlist.id, index) },
+                                    onJumpToAlbum = { onJumpToAlbum(track.displayAlbum) },
+                                    onJumpToArtist = { onJumpToArtist(track.displayArtist) },
+                                    onJumpToFolder = { onJumpToFolder(track.folderPath) },
+                                    onOpenFileInfo = { onOpenFileInfo(track) }
                                 )
                             }
-                        } else Modifier
-                        Box(
-                            modifier = Modifier
-                                .zIndex(if (isDragging) 1f else 0f)
-                                .graphicsLayer {
-                                    translationY = if (isDragging) dragAccumulatedY else 0f
-                                    scaleX = if (isDragging) 1.02f else 1f
-                                    scaleY = if (isDragging) 1.02f else 1f
-                                }
-                        ) {
-                            TrackRow(
-                                track = track,
-                                isActive = track.id == currentTrackId,
-                                isPlaying = track.id == currentTrackId && isPlaying,
-                                hasSyncedLyrics = track.id in lyricsTrackIds,
-                                compact = compactListMode,
-                                showReorderControls = reorderMode,
-                                canMoveUp = index > 0,
-                                canMoveDown = index < activePlaylist.tracks.lastIndex,
-                                dragHandleModifier = dragMod,
-                                onMoveUp = { onMoveTrackInPlaylist(activePlaylist.playlist.id, index, index - 1) },
-                                onMoveDown = { onMoveTrackInPlaylist(activePlaylist.playlist.id, index, index + 1) },
-                                onClick = { if (!reorderMode) onPlayTracksNow(activePlaylist.tracks, index) },
-                                onToggleFavorite = { onToggleFavorite(track) },
-                                onEditInfo = { onEditInfo(track) },
-                                onRemove = { onRemoveFromPlaylist(activePlaylist.playlist.id, index) },
-                                onJumpToAlbum = { onJumpToAlbum(track.displayAlbum) },
-                                onJumpToArtist = { onJumpToArtist(track.displayArtist) },
-                                onJumpToFolder = { onJumpToFolder(track.folderPath) },
-                                onOpenFileInfo = { onOpenFileInfo(track) }
-                            )
                         }
-                        HorizontalDivider(
-                            color = glassDividerColor(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                            modifier = Modifier.padding(start = if (compactListMode) 62.dp else 74.dp)
-                        )
                     }
+                    JumpToPlayingPill(
+                        visible = !reorderMode && activePlaylist.tracks.size > 5,
+                        activeIndex = playlistActiveIdx,
+                        direction = playlistDirection,
+                        onClick = {
+                            playlistScope.launch {
+                                val target = (playlistActiveIdx - 2).coerceIn(0, activePlaylist.tracks.lastIndex)
+                                playlistListState.animateScrollToItem(target)
+                            }
+                        },
+                        testTag = "playlist_jump_to_playing_pill",
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 16.dp, bottom = 14.dp)
+                    )
                 }
             }
         }
@@ -728,7 +790,7 @@ fun PlaylistsScreen(
                                     expanded = spMenu,
                                     onDismissRequest = { spMenu = false },
                                     containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainerHigh),
-                                    modifier = Modifier.glassBorderOnly(RoundedCornerShape(4.dp))
+                                    modifier = Modifier.glassBorderOnly(RoundedCornerShape(16.dp))
                                 ) {
                                     DropdownMenuItem(
                                         text = { Text("Edit Rules") },
@@ -851,7 +913,7 @@ fun PlaylistsScreen(
                                         expanded = menuOpen,
                                         onDismissRequest = { menuOpen = false },
                                         containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainerHigh),
-                                        modifier = Modifier.glassBorderOnly(RoundedCornerShape(4.dp))
+                                        modifier = Modifier.glassBorderOnly(RoundedCornerShape(16.dp))
                                     ) {
                                         DropdownMenuItem(
                                             text = { Text("Rename") },

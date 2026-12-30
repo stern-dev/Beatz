@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -61,6 +62,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,7 +89,11 @@ import com.example.data.local.QueueWithTracks
 import com.example.data.local.TrackEntity
 import com.example.data.lyrics.LrcParser
 import com.example.data.repository.BeatzRepository
+import com.example.ui.components.AutoScrollToActiveEffect
+import com.example.ui.components.JumpToPlayingPill
 import com.example.ui.components.TrackRow
+import com.example.ui.components.rememberActiveTrackDirection
+import kotlinx.coroutines.launch
 import com.example.ui.theme.glassBorderOnly
 import com.example.ui.theme.glassContainerColor
 import com.example.ui.theme.glassDialogColor
@@ -169,11 +175,8 @@ fun QueuesScreen(
                 val selected = q.queue.id == activeQueue?.queue?.id
                 Surface(
                     onClick = { onSwitchQueue(q.queue.id) },
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = if (selected) null else androidx.compose.foundation.BorderStroke(
-                        1.dp, MaterialTheme.colorScheme.outlineVariant
-                    ),
                     modifier = Modifier
                         .height(48.dp)
                         .testTag("queue_chip_${q.queue.id}")
@@ -228,11 +231,8 @@ fun QueuesScreen(
                 item(key = "add_queue") {
                     Surface(
                         onClick = onCreateQueueClick,
-                        shape = RoundedCornerShape(10.dp),
-                        color = glassContainerColor(MaterialTheme.colorScheme.surfaceContainer),
-                        border = androidx.compose.foundation.BorderStroke(
-                            1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
                         modifier = Modifier
                             .height(48.dp)
                             .testTag("create_queue_button")
@@ -318,23 +318,6 @@ fun QueuesScreen(
                         )
                     }
                 } else {
-                    if (activeQueue.tracks.isNotEmpty()) {
-                        IconButton(
-                            onClick = {
-                                reorderMode = false
-                                selectionMode = true
-                                selectedIndices = emptySet()
-                            },
-                            modifier = Modifier.testTag("queue_select_mode_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Checklist,
-                                contentDescription = "Select tracks in queue",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
                     if (activeQueue.tracks.size > 1) {
                         IconButton(
                             onClick = { reorderMode = !reorderMode },
@@ -364,8 +347,21 @@ fun QueuesScreen(
                         expanded = queueMenuExpanded,
                         onDismissRequest = { queueMenuExpanded = false },
                         containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainerHigh),
-                        modifier = Modifier.glassBorderOnly(RoundedCornerShape(4.dp))
+                        shape = RoundedCornerShape(16.dp)
                     ) {
+                        if (activeQueue.tracks.isNotEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text("Select Tracks") },
+                                leadingIcon = { Icon(Icons.Default.Checklist, contentDescription = null) },
+                                onClick = {
+                                    queueMenuExpanded = false
+                                    reorderMode = false
+                                    selectionMode = true
+                                    selectedIndices = emptySet()
+                                },
+                                modifier = Modifier.testTag("queue_select_mode_button")
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Rename Queue") },
                             leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
@@ -455,7 +451,7 @@ fun QueuesScreen(
                         expanded = sortMenuExpanded,
                         onDismissRequest = { sortMenuExpanded = false },
                         containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainerHigh),
-                        modifier = Modifier.glassBorderOnly(RoundedCornerShape(4.dp))
+                        shape = RoundedCornerShape(16.dp)
                     ) {
                         CollectionSortOption.entries.forEach { opt ->
                             DropdownMenuItem(
@@ -470,8 +466,6 @@ fun QueuesScreen(
                 }
             }
         }
-
-        HorizontalDivider(color = glassDividerColor())
 
         // Content: Hero empty state OR queue tracks
         if (allTracksCount == 0) {
@@ -535,14 +529,45 @@ fun QueuesScreen(
                 }
             }
         } else {
-            LazyColumn(
+            val queueListState = rememberLazyListState()
+            val scope = rememberCoroutineScope()
+            val activeIdx = remember(activeQueue.tracks, activeQueue.queue.activeTrackIndex, currentTrackId) {
+                val byIdx = activeQueue.queue.activeTrackIndex
+                if (byIdx in activeQueue.tracks.indices &&
+                    (currentTrackId == null || activeQueue.tracks[byIdx].id == currentTrackId)
+                ) {
+                    byIdx
+                } else {
+                    activeQueue.tracks.indexOfFirst { it.id == currentTrackId }.takeIf { it >= 0 }
+                        ?: byIdx.coerceIn(0, activeQueue.tracks.lastIndex)
+                }
+            }
+            AutoScrollToActiveEffect(
+                listState = queueListState,
+                scopeKey = activeQueue.queue.id,
+                activeIndex = activeIdx,
+                itemCount = activeQueue.tracks.size,
+                enabled = !reorderMode && !selectionMode && draggingIndex == null,
+                previousContextCount = 2
+            )
+            val activeDirection = rememberActiveTrackDirection(
+                listState = queueListState,
+                activeIndex = activeIdx,
+                itemCount = activeQueue.tracks.size
+            )
+
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f),
-                contentPadding = PaddingValues(bottom = 16.dp)
+                    .weight(1f)
             ) {
-                itemsIndexed(
-                    items = activeQueue.tracks,
+                LazyColumn(
+                    state = queueListState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 72.dp)
+                ) {
+                    itemsIndexed(
+                        items = activeQueue.tracks,
                     key = { idx, track -> "${activeQueue.queue.id}_${idx}_${track.id}" }
                 ) { index, track ->
                     val isCurrent = track.id == currentTrackId && index == activeQueue.queue.activeTrackIndex ||
@@ -629,11 +654,24 @@ fun QueuesScreen(
                                 shadowElevation = if (isDraggingThis) 10f else 0f
                             }
                     )
-                    HorizontalDivider(
-                        color = glassDividerColor(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                        modifier = Modifier.padding(start = if (compactListMode) 62.dp else 74.dp)
-                    )
                 }
+            }
+
+                JumpToPlayingPill(
+                    visible = !reorderMode && !selectionMode && activeQueue.tracks.size > 5,
+                    activeIndex = activeIdx,
+                    direction = activeDirection,
+                    onClick = {
+                        scope.launch {
+                            val target = (activeIdx - 2).coerceIn(0, activeQueue.tracks.lastIndex)
+                            queueListState.animateScrollToItem(target)
+                        }
+                    },
+                    testTag = "queue_jump_to_playing_pill",
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 16.dp, bottom = 14.dp)
+                )
             }
 
             // Sticky Queue Multi-Select Action Bar
@@ -852,11 +890,8 @@ private fun OfflineHeroCard(
 
                 Surface(
                     onClick = onLoadDemoTracks,
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)

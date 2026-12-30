@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -59,6 +60,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.FolderGroup
 import com.example.data.local.TrackEntity
+import com.example.ui.components.AutoScrollToActiveEffect
+import com.example.ui.components.CollectionHeroHeader
 import com.example.ui.components.TrackRow
 import com.example.ui.theme.glassContainerColor
 import com.example.ui.theme.glassDividerColor
@@ -127,7 +130,7 @@ fun FoldersScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
@@ -147,23 +150,13 @@ fun FoldersScreen(
                         tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (selectionMode) "${selectedIds.size} selected" else activeFolder.folderName,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${activeFolder.folderPath} • ${activeFolder.tracks.size} track(s)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
                 if (selectionMode) {
+                    Text(
+                        text = "${selectedIds.size} selected",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
                     TextButton(onClick = {
                         selectedIds = if (selectedIds.size == activeFolder.tracks.size) emptySet()
                         else activeFolder.tracks.map { it.id }.toSet()
@@ -171,6 +164,7 @@ fun FoldersScreen(
                         Text(if (selectedIds.size == activeFolder.tracks.size) "None" else "All")
                     }
                 } else {
+                    Spacer(modifier = Modifier.weight(1f))
                     IconButton(onClick = { selectionMode = true }) {
                         Icon(
                             imageVector = Icons.Default.Checklist,
@@ -191,6 +185,23 @@ fun FoldersScreen(
                 }
             }
 
+            if (!selectionMode) {
+                CollectionHeroHeader(
+                    title = activeFolder.folderName,
+                    subtitlePrefix = activeFolder.folderPath,
+                    tracks = activeFolder.tracks,
+                    fallbackIcon = Icons.Default.FolderOpen,
+                    onPlayAll = { onPlayTracksNow(activeFolder.tracks, 0) },
+                    onShufflePlay = {
+                        if (activeFolder.tracks.isNotEmpty()) onPlayTracksNow(activeFolder.tracks.shuffled(), 0)
+                    },
+                    onQueueAll = { onQueueFolder(activeFolder) },
+                    playButtonTestTag = "folder_play_all_button",
+                    shuffleButtonTestTag = "folder_shuffle_button",
+                    queueButtonTestTag = "folder_queue_all_button"
+                )
+            }
+
             val leafNormalized = remember(activeFolder.folderPath) {
                 normalizeFolderPath(activeFolder.folderPath)
             }
@@ -205,11 +216,9 @@ fun FoldersScreen(
                 },
                 onQueueScope = { onQueueFolder(activeFolder) },
                 onPlayScope = { onPlayTracksNow(activeFolder.tracks, 0) },
-                playButtonTestTag = "folder_play_all_button",
-                queueButtonTestTag = "folder_queue_all_button"
+                playButtonTestTag = "folder_crumb_play_button",
+                queueButtonTestTag = "folder_crumb_queue_button"
             )
-
-            HorizontalDivider(color = glassDividerColor())
 
             AnimatedVisibility(visible = selectionMode && selectedIds.isNotEmpty()) {
                 BulkSelectionBar(
@@ -241,7 +250,22 @@ fun FoldersScreen(
                 )
             }
 
+            val folderListState = rememberLazyListState()
+            val activeInFolderIdx = remember(activeFolder.tracks, currentTrackId) {
+                if (currentTrackId == null) -1
+                else activeFolder.tracks.indexOfFirst { it.id == currentTrackId }
+            }
+            AutoScrollToActiveEffect(
+                listState = folderListState,
+                scopeKey = activeFolder.folderPath,
+                activeIndex = activeInFolderIdx,
+                itemCount = activeFolder.tracks.size,
+                enabled = !selectionMode,
+                previousContextCount = 2
+            )
+
             LazyColumn(
+                state = folderListState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 16.dp)
             ) {
@@ -275,10 +299,6 @@ fun FoldersScreen(
                         onJumpToAlbum = { onJumpToAlbum(track.displayAlbum) },
                         onJumpToArtist = { onJumpToArtist(track.displayArtist) },
                         onOpenFileInfo = { onOpenFileInfo(track) }
-                    )
-                    HorizontalDivider(
-                        color = glassDividerColor(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                        modifier = Modifier.padding(start = if (compactListMode) 62.dp else 74.dp)
                     )
                 }
             }
@@ -408,7 +428,6 @@ fun FoldersScreen(
                 playButtonTestTag = "folders_scope_play_all_button",
                 queueButtonTestTag = "folders_scope_queue_all_button"
             )
-            HorizontalDivider(color = glassDividerColor())
 
             if (hasSavedFolders || hasAudioPermission || browsePrefix.isNotEmpty()) {
                 Row(

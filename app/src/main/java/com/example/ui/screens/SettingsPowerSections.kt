@@ -94,10 +94,14 @@ fun SettingsPowerSections(
     onSetAutoResumeOnLaunch: (Boolean) -> Unit = {},
     onSetKeepPlayingOnQueueSwitch: (Boolean) -> Unit = {}
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // 1. Playback Precision & Headset Multi-Click
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            PowerSectionHeader("PLAYBACK PRECISION & HEADSET", Icons.Default.Headphones)
+        CollapsibleSettingsCategory(
+            title = "Playback & Headset",
+            subtitle = "Position memory, fade, smart resume & headset clicks",
+            icon = Icons.Default.Headphones,
+            testTag = "settings_cat_precision"
+        ) {
             PowerCard {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Per-Song Position Memory", style = MaterialTheme.typography.titleSmall)
@@ -247,8 +251,12 @@ fun SettingsPowerSections(
         }
 
         // 2. Library Filters & Duplicates
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            PowerSectionHeader("LIBRARY FILTERS & HYGIENE", Icons.Default.FilterAlt)
+        CollapsibleSettingsCategory(
+            title = "Filters & Hygiene",
+            subtitle = "Short clip filter, hidden folders & duplicate finder",
+            icon = Icons.Default.FilterAlt,
+            testTag = "settings_cat_filters"
+        ) {
             PowerCard {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Ignore Short Audio Clips", style = MaterialTheme.typography.titleSmall)
@@ -328,8 +336,12 @@ fun SettingsPowerSections(
         }
 
         // 3. Backup & M3U Portability
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            PowerSectionHeader("BACKUP & PORTABILITY", Icons.Default.Backup)
+        CollapsibleSettingsCategory(
+            title = "Backup & Portability",
+            subtitle = "Export/restore JSON backups & import M3U playlists",
+            icon = Icons.Default.Backup,
+            testTag = "settings_cat_backup"
+        ) {
             PowerCard {
                 Column(modifier = Modifier.padding(vertical = 4.dp)) {
                     PowerActionRow(
@@ -360,8 +372,12 @@ fun SettingsPowerSections(
         }
 
         // 4. Player, Tabs, Notification & Widget Customization
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            PowerSectionHeader("CUSTOMIZATION", Icons.Default.Tune)
+        CollapsibleSettingsCategory(
+            title = "Customization",
+            subtitle = "List density, quick actions, tabs, notification & widget",
+            icon = Icons.Default.Tune,
+            testTag = "settings_cat_custom"
+        ) {
             PowerCard {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(

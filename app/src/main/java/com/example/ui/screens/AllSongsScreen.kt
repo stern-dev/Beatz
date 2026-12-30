@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.ViewHeadline
 import androidx.compose.material3.Button
@@ -76,8 +77,11 @@ import com.example.data.local.TrackEntity
 import com.example.data.local.TrackSortOption
 import com.example.ui.components.AlphabetFastScrollbar
 import com.example.ui.components.ArtworkImage
+import com.example.ui.components.AutoScrollToActiveEffect
+import com.example.ui.components.CollectionHeroHeader
 import com.example.ui.components.TrackRow
 import com.example.ui.components.buildAlphabetIndex
+import com.example.ui.components.formatCollectionDuration
 import com.example.ui.theme.glassContainerColor
 import com.example.ui.theme.glassDividerColor
 import com.example.ui.theme.glassPanel
@@ -249,8 +253,9 @@ fun AllSongsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 IconButton(
                     onClick = {
@@ -272,31 +277,13 @@ fun AllSongsScreen(
                         tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
-                ArtworkImage(
-                    artworkUri = headerArt,
-                    initials = headerInitials,
-                    contentDescription = "$headerTitle artwork",
-                    size = 46.dp,
-                    cornerRadius = if (activeDrillArtist != null) 23.dp else 10.dp
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (selectionMode) "${selectedIds.size} selected" else headerTitle,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = headerSubtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
                 if (selectionMode) {
+                    Text(
+                        text = "${selectedIds.size} selected",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
                     TextButton(onClick = {
                         selectedIds = if (selectedIds.size == drillTracks.size) emptySet()
                         else drillTracks.map { it.id }.toSet()
@@ -304,6 +291,7 @@ fun AllSongsScreen(
                         Text(if (selectedIds.size == drillTracks.size) "None" else "All")
                     }
                 } else {
+                    Spacer(modifier = Modifier.weight(1f))
                     IconButton(onClick = {
                         selectionMode = true
                         selectedIds = emptySet()
@@ -314,20 +302,31 @@ fun AllSongsScreen(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    IconButton(
-                        onClick = { onPlayTracksNow(drillTracks, 0) },
-                        modifier = Modifier.testTag("songs_drill_play_all_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.PlayArrow,
-                            contentDescription = "Play all",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
                 }
             }
 
-            HorizontalDivider(color = glassDividerColor())
+            if (!selectionMode) {
+                val prefixText = when {
+                    activeDrillAlbum != null -> activeDrillAlbum.artist
+                    activeDrillArtist != null -> "${activeDrillArtist.albumCount} album(s)"
+                    activeDrillGenre != null -> "Genre"
+                    else -> "Release Year"
+                }
+                CollectionHeroHeader(
+                    title = headerTitle,
+                    subtitlePrefix = prefixText,
+                    tracks = drillTracks,
+                    artworkUri = headerArt,
+                    initials = headerInitials,
+                    circularArtwork = activeDrillArtist != null,
+                    onPlayAll = { onPlayTracksNow(drillTracks, 0) },
+                    onShufflePlay = {
+                        if (drillTracks.isNotEmpty()) onPlayTracksNow(drillTracks.shuffled(), 0)
+                    },
+                    playButtonTestTag = "songs_drill_play_all_button",
+                    shuffleButtonTestTag = "songs_drill_shuffle_button"
+                )
+            }
 
             AnimatedVisibility(visible = selectionMode && selectedIds.isNotEmpty()) {
                 BulkSelectionBar(
@@ -360,6 +359,18 @@ fun AllSongsScreen(
             }
 
             val drillListState = rememberLazyListState()
+            val activeInDrillIdx = remember(drillTracks, currentTrackId) {
+                if (currentTrackId == null) -1
+                else drillTracks.indexOfFirst { it.id == currentTrackId }
+            }
+            AutoScrollToActiveEffect(
+                listState = drillListState,
+                scopeKey = headerTitle,
+                activeIndex = activeInDrillIdx,
+                itemCount = drillTracks.size,
+                enabled = !selectionMode,
+                previousContextCount = 2
+            )
             val drillLetterIndex = remember(drillTracks) {
                 if (drillTracks.size >= 10) buildAlphabetIndex(drillTracks) { it.displayTitle }
                 else emptyList()
@@ -407,10 +418,6 @@ fun AllSongsScreen(
                             onJumpToFolder = { onJumpToFolder(track.folderPath) },
                             onOpenFileInfo = { onOpenFileInfo(track) }
                         )
-                        HorizontalDivider(
-                            color = glassDividerColor(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                            modifier = Modifier.padding(start = if (compactListMode) 60.dp else 74.dp)
-                        )
                     }
                 }
 
@@ -431,41 +438,48 @@ fun AllSongsScreen(
     val hasActiveFilters = selectedArtistFilter != null || selectedAlbumFilter != null
 
     Column(modifier = Modifier.fillMaxSize()) {
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = onSearchChange,
-            placeholder = { Text("Search title, artist, album, or folder...") },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Default.Search,
-                    contentDescription = "Search",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            },
-            trailingIcon = {
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { onSearchChange("") }) {
+        if (searchQuery.isNotBlank()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = true,
+                    onClick = { onSearchChange("") },
+                    label = {
+                        Text(
+                            text = "Filter: $searchQuery",
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    },
+                    trailingIcon = {
                         Icon(
                             imageVector = Icons.Default.Close,
-                            contentDescription = "Clear search",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            contentDescription = "Clear filter",
+                            modifier = Modifier.size(14.dp)
                         )
-                    }
-                }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = glassContainerColor(MaterialTheme.colorScheme.surfaceContainer),
-                unfocusedContainerColor = glassContainerColor(MaterialTheme.colorScheme.surfaceContainer),
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .testTag("search_songs_input")
-        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.primary,
+                        selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
+                        selectedTrailingIconColor = MaterialTheme.colorScheme.primary
+                    ),
+                    modifier = Modifier.testTag("songs_active_query_chip")
+                )
+            }
+        }
 
         if (allTracksCount > 0) {
             // Scrollable mode switcher: Tracks | Albums | Artists | Genres | Years
@@ -661,8 +675,10 @@ fun AllSongsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
+                val durLabel = remember(filteredTracks) { formatCollectionDuration(filteredTracks) }
                 Text(
                     text = if (selectionMode) "${selectedIds.size} SELECTED"
+                    else if (durLabel.isNotBlank()) "${filteredTracks.size} OF $allTracksCount • $durLabel"
                     else "${filteredTracks.size} OF $allTracksCount TRACKS",
                     style = MaterialTheme.typography.labelSmall,
                     color = if (selectionMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
@@ -695,15 +711,30 @@ fun AllSongsScreen(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        TextButton(onClick = { onPlayTracksNow(filteredTracks, 0) }) {
+                        TextButton(
+                            onClick = { onPlayTracksNow(filteredTracks, 0) },
+                            modifier = Modifier.testTag("songs_play_all_button")
+                        ) {
                             Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Play All", style = MaterialTheme.typography.labelLarge)
                         }
+                        IconButton(
+                            onClick = { onPlayTracksNow(filteredTracks.shuffled(), 0) },
+                            modifier = Modifier.testTag("songs_shuffle_all_button")
+                        ) {
+                            Icon(
+                                Icons.Default.Shuffle,
+                                contentDescription = "Shuffle play all",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
-            HorizontalDivider(color = glassDividerColor())
+
+            Spacer(modifier = Modifier.height(2.dp))
         }
 
         // Bulk action bar when multi-selecting
@@ -848,10 +879,6 @@ fun AllSongsScreen(
                                     onJumpToArtist = { onJumpToArtist(track.displayArtist) },
                                     onJumpToFolder = { onJumpToFolder(track.folderPath) },
                                     onOpenFileInfo = { onOpenFileInfo(track) }
-                                )
-                                HorizontalDivider(
-                                    color = glassDividerColor(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                                    modifier = Modifier.padding(start = if (compactListMode) 60.dp else 74.dp)
                                 )
                             }
                         }
@@ -1173,13 +1200,8 @@ internal fun BulkSelectionBar(
         color = glassContainerColor(MaterialTheme.colorScheme.surfaceContainerHigh, strong = true),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .border(
-                1.dp,
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
-                RoundedCornerShape(10.dp)
-            ),
-        shape = RoundedCornerShape(10.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        shape = RoundedCornerShape(16.dp)
     ) {
         LazyRow(
             modifier = Modifier

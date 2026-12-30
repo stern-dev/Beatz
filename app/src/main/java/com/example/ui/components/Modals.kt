@@ -32,16 +32,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BluetoothAudio
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -78,6 +82,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.data.local.AudioDeviceCategory
+import com.example.data.local.AudioDeviceProfileCodec
+import com.example.data.local.DeviceAudioProfile
 import com.example.data.local.EqPreset
 import com.example.data.local.PlaylistWithTracks
 import com.example.data.local.QueueWithTracks
@@ -123,8 +130,104 @@ fun EqualizerDialog(
     preampDb: Float = 0f,
     audioBalance: Float = 0f,
     monoAudioEnabled: Boolean = false,
-    onAudioPrecisionChange: (preampDb: Float, balance: Float, mono: Boolean) -> Unit = { _, _, _ -> }
+    onAudioPrecisionChange: (preampDb: Float, balance: Float, mono: Boolean) -> Unit = { _, _, _ -> },
+    autoSwitchByDevice: Boolean = true,
+    activeDeviceKey: String = AudioDeviceProfileCodec.KEY_SPEAKER,
+    activeDeviceName: String = AudioDeviceProfileCodec.NAME_SPEAKER,
+    deviceProfiles: List<DeviceAudioProfile> = emptyList(),
+    onToggleAutoSwitchByDevice: (Boolean) -> Unit = {},
+    onUpdateDeviceProfile: (DeviceAudioProfile) -> Unit = {},
+    onResetDeviceProfile: (String) -> Unit = {},
+    onDeleteDeviceProfile: (String) -> Unit = {},
+    initialDeviceKey: String? = null
 ) {
+    var editingDeviceKey by remember(initialDeviceKey, activeDeviceKey) {
+        mutableStateOf(initialDeviceKey ?: activeDeviceKey)
+    }
+    val selectedProfile = remember(autoSwitchByDevice, editingDeviceKey, deviceProfiles, activeDeviceKey) {
+        if (autoSwitchByDevice && deviceProfiles.isNotEmpty()) {
+            deviceProfiles.firstOrNull { it.key == editingDeviceKey }
+                ?: deviceProfiles.firstOrNull { it.key == activeDeviceKey }
+                ?: deviceProfiles.first()
+        } else {
+            null
+        }
+    }
+    val isEditingConnected = selectedProfile == null || selectedProfile.key == activeDeviceKey
+
+    val shownEnabled = selectedProfile?.eqEnabled ?: enabled
+    val shownPreset = selectedProfile?.eqPreset ?: activePreset
+    val shownBands = selectedProfile?.bandsDb ?: bandGainsDb
+    val shownBass = selectedProfile?.bassBoost ?: bassBoostStrength
+    val shownVirt = selectedProfile?.virtualizer ?: virtualizerStrength
+    val shownLoud = selectedProfile?.loudnessMb ?: loudnessGainMb
+    val shownPreamp = selectedProfile?.preampDb ?: preampDb
+    val shownBalance = selectedProfile?.balance ?: audioBalance
+    val shownMono = selectedProfile?.monoEnabled ?: monoAudioEnabled
+
+    val applyToggleEnabled: (Boolean) -> Unit = { next ->
+        if (selectedProfile != null) {
+            onUpdateDeviceProfile(selectedProfile.copy(eqEnabled = next))
+        } else {
+            onToggleEnabled(next)
+        }
+    }
+    val applySelectPreset: (EqPreset) -> Unit = { preset ->
+        if (selectedProfile != null) {
+            onUpdateDeviceProfile(
+                selectedProfile.copy(eqEnabled = true, presetName = preset.name, bandsDb = preset.gainsDb)
+            )
+        } else {
+            onSelectPreset(preset)
+        }
+    }
+    val applyBandChange: (Int, Float) -> Unit = { idx, gain ->
+        if (selectedProfile != null) {
+            val nextBands = selectedProfile.bandsDb.toMutableList()
+            while (nextBands.size < 5) nextBands.add(0f)
+            nextBands[idx] = gain.coerceIn(-12f, 12f)
+            onUpdateDeviceProfile(
+                selectedProfile.copy(eqEnabled = true, presetName = EqPreset.CUSTOM.name, bandsDb = nextBands)
+            )
+        } else {
+            onBandChange(idx, gain)
+        }
+    }
+    val applyBassChange: (Int) -> Unit = { strength ->
+        if (selectedProfile != null) {
+            onUpdateDeviceProfile(selectedProfile.copy(eqEnabled = true, bassBoost = strength.coerceIn(0, 1000)))
+        } else {
+            onBassBoostChange(strength)
+        }
+    }
+    val applyVirtChange: (Int) -> Unit = { strength ->
+        if (selectedProfile != null) {
+            onUpdateDeviceProfile(selectedProfile.copy(eqEnabled = true, virtualizer = strength.coerceIn(0, 1000)))
+        } else {
+            onVirtualizerChange(strength)
+        }
+    }
+    val applyLoudChange: (Int) -> Unit = { gainMb ->
+        if (selectedProfile != null) {
+            onUpdateDeviceProfile(selectedProfile.copy(eqEnabled = true, loudnessMb = gainMb.coerceIn(0, 1000)))
+        } else {
+            onLoudnessChange(gainMb)
+        }
+    }
+    val applyPrecisionChange: (Float, Float, Boolean) -> Unit = { nextPreamp, nextBal, nextMono ->
+        if (selectedProfile != null) {
+            onUpdateDeviceProfile(
+                selectedProfile.copy(
+                    preampDb = nextPreamp.coerceIn(-12f, 12f),
+                    balance = nextBal.coerceIn(-1f, 1f),
+                    monoEnabled = nextMono
+                )
+            )
+        } else {
+            onAudioPrecisionChange(nextPreamp, nextBal, nextMono)
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainer),
@@ -144,8 +247,8 @@ fun EqualizerDialog(
                     Text("5-Band Equalizer", style = MaterialTheme.typography.titleLarge)
                 }
                 Switch(
-                    checked = enabled,
-                    onCheckedChange = onToggleEnabled,
+                    checked = shownEnabled,
+                    onCheckedChange = applyToggleEnabled,
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                         checkedTrackColor = MaterialTheme.colorScheme.primary
@@ -159,16 +262,180 @@ fun EqualizerDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // Borderless Output Device Profile Selector Card
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val badgeIcon = when (selectedProfile?.category) {
+                                    AudioDeviceCategory.BLUETOOTH -> Icons.Default.BluetoothAudio
+                                    AudioDeviceCategory.WIRED -> Icons.Default.Headphones
+                                    else -> when (activeDeviceKey) {
+                                        AudioDeviceProfileCodec.KEY_WIRED -> Icons.Default.Headphones
+                                        AudioDeviceProfileCodec.KEY_SPEAKER -> Icons.Default.VolumeUp
+                                        else -> Icons.Default.BluetoothAudio
+                                    }
+                                }
+                                Icon(
+                                    imageVector = badgeIcon,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column {
+                                    Text(
+                                        text = if (autoSwitchByDevice) {
+                                            if (isEditingConnected) "Connected · ${selectedProfile?.displayName ?: activeDeviceName}"
+                                            else "Editing · ${selectedProfile?.displayName ?: activeDeviceName}"
+                                        } else {
+                                            "Auto-switch off"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (autoSwitchByDevice) {
+                                            if (isEditingConnected) "Device profile overrides queue EQ"
+                                            else "Saved offline · tap ${activeDeviceName} to return"
+                                        } else {
+                                            "Using manual / per-queue EQ"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Switch(
+                                checked = autoSwitchByDevice,
+                                onCheckedChange = { next ->
+                                    onToggleAutoSwitchByDevice(next)
+                                    if (next) editingDeviceKey = activeDeviceKey
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                    checkedTrackColor = MaterialTheme.colorScheme.primary
+                                ),
+                                modifier = Modifier.testTag("eq_auto_switch_device_switch")
+                            )
+                        }
+
+                        if (autoSwitchByDevice && deviceProfiles.isNotEmpty()) {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                contentPadding = PaddingValues(vertical = 2.dp)
+                            ) {
+                                items(deviceProfiles, key = { it.key }) { profile ->
+                                    val isSelected = selectedProfile?.key == profile.key
+                                    val isConnected = profile.key == activeDeviceKey
+                                    val chipIcon = when (profile.category) {
+                                        AudioDeviceCategory.BLUETOOTH -> Icons.Default.BluetoothAudio
+                                        AudioDeviceCategory.WIRED -> Icons.Default.Headphones
+                                        AudioDeviceCategory.SPEAKER -> Icons.Default.VolumeUp
+                                    }
+                                    FilterChip(
+                                        selected = isSelected,
+                                        onClick = { editingDeviceKey = profile.key },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = chipIcon,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = if (isConnected) "${profile.displayName} •" else profile.displayName,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        border = null,
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                            selectedLeadingIconColor = MaterialTheme.colorScheme.primary
+                                        ),
+                                        modifier = Modifier.testTag("eq_device_chip_${profile.key}")
+                                    )
+                                }
+                            }
+
+                            if (selectedProfile != null) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    TextButton(
+                                        onClick = { onResetDeviceProfile(selectedProfile.key) },
+                                        modifier = Modifier.testTag("eq_reset_device_profile_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Refresh,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Reset", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    if (selectedProfile.category == AudioDeviceCategory.BLUETOOTH && !isEditingConnected) {
+                                        TextButton(
+                                            onClick = {
+                                                val keyToRemove = selectedProfile.key
+                                                editingDeviceKey = activeDeviceKey
+                                                onDeleteDeviceProfile(keyToRemove)
+                                            },
+                                            modifier = Modifier.testTag("eq_delete_device_profile_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Delete,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Remove", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     contentPadding = PaddingValues(vertical = 2.dp)
                 ) {
                     items(EqPreset.entries) { preset ->
                         FilterChip(
-                            selected = activePreset == preset,
-                            onClick = { onSelectPreset(preset) },
+                            selected = shownPreset == preset,
+                            onClick = { applySelectPreset(preset) },
                             label = { Text(preset.displayName, style = MaterialTheme.typography.labelSmall) },
+                            border = null,
                             colors = FilterChipDefaults.filterChipColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                                 selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                 selectedLabelColor = MaterialTheme.colorScheme.primary
                             )
@@ -178,22 +445,21 @@ fun EqualizerDialog(
 
                 // Interactive Frequency Response Curve
                 InteractiveEqCurve(
-                    enabled = enabled,
-                    bandGainsDb = bandGainsDb,
-                    onBandTapSet = onBandChange,
+                    enabled = shownEnabled,
+                    bandGainsDb = shownBands,
+                    onBandTapSet = applyBandChange,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(104.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
                         .testTag("eq_curve_canvas")
                 )
 
                 HorizontalDivider(color = glassDividerColor())
 
                 EqPreset.BAND_LABELS.forEachIndexed { idx, label ->
-                    val gain = bandGainsDb.getOrElse(idx) { 0f }
+                    val gain = shownBands.getOrElse(idx) { 0f }
                     Column {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -207,14 +473,14 @@ fun EqualizerDialog(
                             Text(
                                 text = String.format(Locale.US, "%+.1f dB", gain),
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (shownEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Slider(
                             value = gain,
-                            onValueChange = { onBandChange(idx, it) },
+                            onValueChange = { applyBandChange(idx, it) },
                             valueRange = -12f..12f,
-                            enabled = enabled,
+                            enabled = shownEnabled,
                             colors = SliderDefaults.colors(
                                 thumbColor = MaterialTheme.colorScheme.primary,
                                 activeTrackColor = MaterialTheme.colorScheme.primary,
@@ -227,7 +493,7 @@ fun EqualizerDialog(
                 HorizontalDivider(color = glassDividerColor())
 
                 // Bass Boost Control
-                val bassPercent = (bassBoostStrength / 10f).roundToInt()
+                val bassPercent = (shownBass / 10f).roundToInt()
                 Column {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -241,14 +507,14 @@ fun EqualizerDialog(
                         Text(
                             text = "$bassPercent%",
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (enabled && bassPercent > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (shownEnabled && bassPercent > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Slider(
-                        value = bassBoostStrength.toFloat(),
-                        onValueChange = { onBassBoostChange(it.roundToInt()) },
+                        value = shownBass.toFloat(),
+                        onValueChange = { applyBassChange(it.roundToInt()) },
                         valueRange = 0f..1000f,
-                        enabled = enabled,
+                        enabled = shownEnabled,
                         colors = SliderDefaults.colors(
                             thumbColor = MaterialTheme.colorScheme.primary,
                             activeTrackColor = MaterialTheme.colorScheme.primary,
@@ -259,7 +525,7 @@ fun EqualizerDialog(
                 }
 
                 // Virtualizer Control
-                val virtPercent = (virtualizerStrength / 10f).roundToInt()
+                val virtPercent = (shownVirt / 10f).roundToInt()
                 Column {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -273,14 +539,14 @@ fun EqualizerDialog(
                         Text(
                             text = "$virtPercent%",
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (enabled && virtPercent > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (shownEnabled && virtPercent > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Slider(
-                        value = virtualizerStrength.toFloat(),
-                        onValueChange = { onVirtualizerChange(it.roundToInt()) },
+                        value = shownVirt.toFloat(),
+                        onValueChange = { applyVirtChange(it.roundToInt()) },
                         valueRange = 0f..1000f,
-                        enabled = enabled,
+                        enabled = shownEnabled,
                         colors = SliderDefaults.colors(
                             thumbColor = MaterialTheme.colorScheme.primary,
                             activeTrackColor = MaterialTheme.colorScheme.primary,
@@ -291,7 +557,7 @@ fun EqualizerDialog(
                 }
 
                 // Loudness Boost Control
-                val loudnessDb = loudnessGainMb / 100f
+                val loudnessDb = shownLoud / 100f
                 Column {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -305,14 +571,14 @@ fun EqualizerDialog(
                         Text(
                             text = String.format(Locale.US, "+%.1f dB", loudnessDb),
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (enabled && loudnessGainMb > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (shownEnabled && shownLoud > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Slider(
-                        value = loudnessGainMb.toFloat(),
-                        onValueChange = { onLoudnessChange(it.roundToInt()) },
+                        value = shownLoud.toFloat(),
+                        onValueChange = { applyLoudChange(it.roundToInt()) },
                         valueRange = 0f..1000f,
-                        enabled = enabled,
+                        enabled = shownEnabled,
                         colors = SliderDefaults.colors(
                             thumbColor = MaterialTheme.colorScheme.primary,
                             activeTrackColor = MaterialTheme.colorScheme.primary,
@@ -344,20 +610,20 @@ fun EqualizerDialog(
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = String.format(Locale.US, "%+.1f dB", preampDb),
+                                text = String.format(Locale.US, "%+.1f dB", shownPreamp),
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (kotlin.math.abs(preampDb) > 0.05f) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (kotlin.math.abs(shownPreamp) > 0.05f) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            if (kotlin.math.abs(preampDb) > 0.05f) {
-                                TextButton(onClick = { onAudioPrecisionChange(0f, audioBalance, monoAudioEnabled) }) {
+                            if (kotlin.math.abs(shownPreamp) > 0.05f) {
+                                TextButton(onClick = { applyPrecisionChange(0f, shownBalance, shownMono) }) {
                                     Text("Reset", style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                         }
                     }
                     Slider(
-                        value = preampDb,
-                        onValueChange = { onAudioPrecisionChange(it, audioBalance, monoAudioEnabled) },
+                        value = shownPreamp,
+                        onValueChange = { applyPrecisionChange(it, shownBalance, shownMono) },
                         valueRange = -12f..12f,
                         colors = SliderDefaults.colors(
                             thumbColor = MaterialTheme.colorScheme.primary,
@@ -370,8 +636,8 @@ fun EqualizerDialog(
 
                 // L/R Stereo Balance
                 val balanceLabel = when {
-                    audioBalance < -0.05f -> "L ${(audioBalance * -100f).roundToInt()}%"
-                    audioBalance > 0.05f -> "R ${(audioBalance * 100f).roundToInt()}%"
+                    shownBalance < -0.05f -> "L ${(shownBalance * -100f).roundToInt()}%"
+                    shownBalance > 0.05f -> "R ${(shownBalance * 100f).roundToInt()}%"
                     else -> "Center"
                 }
                 Column {
@@ -389,20 +655,20 @@ fun EqualizerDialog(
                             Text(
                                 text = balanceLabel,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (kotlin.math.abs(audioBalance) > 0.05f) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (kotlin.math.abs(shownBalance) > 0.05f) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            if (kotlin.math.abs(audioBalance) > 0.05f) {
-                                TextButton(onClick = { onAudioPrecisionChange(preampDb, 0f, monoAudioEnabled) }) {
+                            if (kotlin.math.abs(shownBalance) > 0.05f) {
+                                TextButton(onClick = { applyPrecisionChange(shownPreamp, 0f, shownMono) }) {
                                     Text("Center", style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                         }
                     }
                     Slider(
-                        value = audioBalance,
+                        value = shownBalance,
                         onValueChange = {
                             val snapped = if (kotlin.math.abs(it) < 0.05f) 0f else it
-                            onAudioPrecisionChange(preampDb, snapped, monoAudioEnabled)
+                            applyPrecisionChange(shownPreamp, snapped, shownMono)
                         },
                         valueRange = -1f..1f,
                         colors = SliderDefaults.colors(
@@ -433,8 +699,8 @@ fun EqualizerDialog(
                         )
                     }
                     Switch(
-                        checked = monoAudioEnabled,
-                        onCheckedChange = { onAudioPrecisionChange(preampDb, audioBalance, it) },
+                        checked = shownMono,
+                        onCheckedChange = { applyPrecisionChange(shownPreamp, shownBalance, it) },
                         modifier = Modifier.testTag("eq_mono_switch")
                     )
                 }
@@ -1349,7 +1615,6 @@ fun BookmarksDialog(
                                     )
                                 }
                             }
-                            HorizontalDivider(color = glassDividerColor(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)))
                         }
                     }
                 }

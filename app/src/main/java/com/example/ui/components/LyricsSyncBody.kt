@@ -172,15 +172,8 @@ fun LyricsLiveSyncBody(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(bg)
-                        .then(
-                            if (isCurrent) Modifier.border(
-                                1.dp,
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
-                                RoundedCornerShape(8.dp)
-                            ) else Modifier
-                        )
                         .clickable {
                             activeIndex = index
                             line.timestampMs?.let { onSeek(it) }
