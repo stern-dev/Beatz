@@ -1380,6 +1380,7 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                 viewModel.saveTrackInfo(latestTrack.id, t, a, al, g, y, tn, aa)
             },
             onPickCoverArt = { uri -> viewModel.updateTrackCoverArt(latestTrack.id, uri) },
+            onResetCoverArt = { viewModel.resetTrackCoverArt(latestTrack) },
             onSetRating = { r -> viewModel.setTrackRating(latestTrack.id, r) },
             onDismiss = { editingTrack = null }
         )

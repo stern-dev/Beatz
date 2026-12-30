@@ -120,6 +120,7 @@ import com.example.data.local.TrackBookmarkEntity
 import com.example.data.local.TrackEntity
 import com.example.data.lyrics.LrcParser
 import com.example.data.lyrics.LyricLine
+import com.example.playback.LiveAudioSpectrum
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import com.example.ui.theme.LocalGlassStyle
@@ -1371,17 +1372,84 @@ private fun LiveWaveformVisualizer(
     playbackSpeed: Float,
     modifier: Modifier = Modifier
 ) {
-    val barCount = 28
-    var phase by remember { mutableFloatStateOf(0f) }
+    val barCount = LiveAudioSpectrum.BAND_COUNT
+    val targetBars = remember { FloatArray(barCount) }
+    val displayBars = remember { FloatArray(barCount) }
+    val peakBars = remember { FloatArray(barCount) }
+    val peakHoldTimers = remember { FloatArray(barCount) }
+    var frameTick by remember { mutableIntStateOf(0) }
+    var fallbackPhase by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(isPlaying, playbackSpeed) {
-        if (!isPlaying) return@LaunchedEffect
         var lastTime = withFrameMillis { it }
         while (true) {
             val now = withFrameMillis { it }
             val dt = ((now - lastTime).coerceIn(0L, 64L)) / 1000f
             lastTime = now
-            phase += dt * 3.8f * playbackSpeed
+
+            if (isPlaying) {
+                val hasLivePcm = LiveAudioSpectrum.readLatest(targetBars, maxAgeMs = 600L)
+                if (hasLivePcm) {
+                    val attack = (dt * 24f).coerceIn(0.25f, 0.90f)
+                    val release = (dt * 9.5f).coerceIn(0.10f, 0.45f)
+                    for (i in 0 until barCount) {
+                        val t = targetBars[i]
+                        val cur = displayBars[i]
+                        displayBars[i] = cur + (t - cur) * if (t > cur) attack else release
+                    }
+                } else {
+                    // Subtle breathing fallback only if OEM audio offload bypasses AudioProcessor
+                    fallbackPhase += dt * 3.2f * playbackSpeed
+                    for (i in 0 until barCount) {
+                        val norm = i.toFloat() / (barCount - 1).coerceAtLeast(1)
+                        val env = sin(norm * PI).toFloat().coerceAtLeast(0.20f)
+                        val wave = (0.18f + 0.40f * abs(sin(fallbackPhase + i * 0.46f).toFloat())) * env
+                        val cur = displayBars[i]
+                        displayBars[i] = cur + (wave - cur) * 0.22f
+                    }
+                }
+                for (i in 0 until barCount) {
+                    val level = displayBars[i]
+                    if (level >= peakBars[i]) {
+                        peakBars[i] = level
+                        peakHoldTimers[i] = 0.18f
+                    } else if (peakHoldTimers[i] > 0f) {
+                        peakHoldTimers[i] = (peakHoldTimers[i] - dt).coerceAtLeast(0f)
+                    } else {
+                        val gap = (peakBars[i] - level).coerceAtLeast(0f)
+                        val dropSpeed = 0.38f + gap * 1.15f
+                        peakBars[i] = (peakBars[i] - dt * dropSpeed).coerceAtLeast(level)
+                    }
+                }
+                frameTick++
+            } else {
+                var stillMoving = false
+                val decay = (1f - dt * 7.5f).coerceIn(0.75f, 0.94f)
+                for (i in 0 until barCount) {
+                    val next = displayBars[i] * decay
+                    if (next > 0.01f) {
+                        displayBars[i] = next
+                        stillMoving = true
+                    } else {
+                        displayBars[i] = 0f
+                    }
+
+                    if (peakHoldTimers[i] > 0f) {
+                        peakHoldTimers[i] = (peakHoldTimers[i] - dt).coerceAtLeast(0f)
+                        if (peakBars[i] > 0.01f) stillMoving = true
+                    } else if (peakBars[i] > 0.01f) {
+                        val gap = (peakBars[i] - displayBars[i]).coerceAtLeast(0f)
+                        val dropSpeed = 0.42f + gap * 1.10f
+                        val nextPeak = (peakBars[i] - dt * dropSpeed).coerceAtLeast(displayBars[i])
+                        peakBars[i] = if (nextPeak > 0.01f) nextPeak else 0f
+                        if (peakBars[i] > 0.01f) stillMoving = true
+                    } else {
+                        peakBars[i] = 0f
+                    }
+                }
+                frameTick++
+                if (!stillMoving) break
+            }
         }
     }
 
@@ -1390,35 +1458,68 @@ private fun LiveWaveformVisualizer(
     val muted = MaterialTheme.colorScheme.outlineVariant
 
     Canvas(modifier = modifier) {
-        val gap = 4.dp.toPx()
+        // Read frameTick so Compose invalidates the draw layer cleanly every frame
+        @Suppress("UNUSED_EXPRESSION")
+        frameTick
+
+        val gap = 3.5.dp.toPx()
         val barWidth = ((size.width - gap * (barCount - 1)) / barCount).coerceAtLeast(2.dp.toPx())
-        val centerY = size.height / 2f
+        val minBarHeight = 3.5.dp.toPx()
+        val capHeight = 2.5.dp.toPx()
+        val capGap = 2.dp.toPx()
+        val bottomY = size.height
 
         for (i in 0 until barCount) {
-            val norm = i.toFloat() / (barCount - 1).coerceAtLeast(1)
-            val envelope = sin(norm * PI).toFloat().coerceAtLeast(0.18f)
-            val wave = if (isPlaying) {
-                val w1 = sin(phase * 1.4f + i * 0.52f).toFloat()
-                val w2 = sin(phase * 2.3f - i * 0.31f).toFloat()
-                (0.28f + 0.72f * abs(w1 * 0.62f + w2 * 0.38f)) * envelope
+            val energy = displayBars[i].coerceIn(0f, 1f)
+            val restShape = 0.09f + 0.06f * abs(sin(i * 0.55f).toFloat())
+            val effective = if (isPlaying || energy > 0.01f) {
+                energy.coerceAtLeast(restShape)
             } else {
-                (0.14f + 0.22f * abs(sin(i * 0.68f).toFloat())) * envelope
+                restShape
             }
 
-            val barHeight = (wave * size.height).coerceAtLeast(4.dp.toPx())
+            val barHeight = (effective * size.height).coerceAtLeast(minBarHeight)
+            val barTop = bottomY - barHeight
             val x = i * (barWidth + gap)
-            val color = if (isPlaying) {
-                if (wave > 0.55f) secondary else primary.copy(alpha = 0.78f + 0.22f * wave)
+            val color = if (isPlaying && energy > 0.04f) {
+                when {
+                    energy > 0.72f -> secondary
+                    energy > 0.42f -> primary
+                    else -> primary.copy(alpha = 0.52f + 0.42f * energy)
+                }
+            } else if (isPlaying) {
+                primary.copy(alpha = 0.34f)
             } else {
-                muted
+                muted.copy(alpha = 0.85f)
             }
 
             drawRoundRect(
                 color = color,
-                topLeft = Offset(x, centerY - barHeight / 2f),
+                topLeft = Offset(x, barTop),
                 size = Size(barWidth, barHeight),
                 cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
             )
+
+            val peak = peakBars[i].coerceIn(0f, 1f)
+            if (peak > 0.04f) {
+                val peakHeight = (peak.coerceAtLeast(restShape) * size.height).coerceAtLeast(minBarHeight)
+                val capTop = (bottomY - peakHeight - capGap - capHeight).coerceIn(0f, (barTop - capGap - capHeight).coerceAtLeast(0f))
+                val capAlpha = if (isPlaying) {
+                    (0.45f + 0.55f * peak).coerceIn(0.45f, 1f)
+                } else {
+                    (peak * 0.9f).coerceIn(0f, 0.9f)
+                }
+                val capColor = when {
+                    peak > 0.72f -> secondary.copy(alpha = capAlpha)
+                    else -> primary.copy(alpha = capAlpha)
+                }
+                drawRoundRect(
+                    color = capColor,
+                    topLeft = Offset(x, capTop),
+                    size = Size(barWidth, capHeight),
+                    cornerRadius = CornerRadius(capHeight / 2f, capHeight / 2f)
+                )
+            }
         }
     }
 }

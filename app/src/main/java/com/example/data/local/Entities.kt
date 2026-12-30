@@ -7,7 +7,14 @@ import androidx.room.PrimaryKey
 
 @Entity(
     tableName = "tracks",
-    indices = [Index(value = ["contentUri"], unique = true)]
+    indices = [
+        Index(value = ["contentUri"], unique = true),
+        Index(value = ["folderPath"]),
+        Index(value = ["album"]),
+        Index(value = ["artist"]),
+        Index(value = ["genre"]),
+        Index(value = ["dateAdded"])
+    ]
 )
 data class TrackEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
@@ -161,8 +168,22 @@ data class PlaylistTrackEntity(
 data class LyricEntity(
     @PrimaryKey val trackId: Long,
     val rawLrc: String,
-    val updatedAt: Long = System.currentTimeMillis()
-)
+    val updatedAt: Long = System.currentTimeMillis(),
+    val source: String = SOURCE_MANUAL
+) {
+    companion object {
+        const val SOURCE_MANUAL = "manual"
+        const val SOURCE_SIDECAR = "sidecar"
+        const val SOURCE_EMBEDDED = "embedded"
+
+        fun priorityOf(source: String): Int = when (source) {
+            SOURCE_MANUAL -> 3
+            SOURCE_SIDECAR -> 2
+            SOURCE_EMBEDDED -> 1
+            else -> 3
+        }
+    }
+}
 
 @Entity(
     tableName = "track_bookmarks",

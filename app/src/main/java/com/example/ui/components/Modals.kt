@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -66,6 +68,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -107,6 +110,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
 import com.example.data.power.AudioInfoInspector
 import com.example.data.power.AudioTechnicalInfo
+import com.example.playback.LiveAudioSpectrum
+import kotlinx.coroutines.delay
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
@@ -596,7 +601,48 @@ fun EqualizerDialog(
                     color = MaterialTheme.colorScheme.primary
                 )
 
-                // Preamp Gain (-12..+12 dB)
+                // Preamp Gain (-12..+12 dB) with live soft-limiter gain-reduction meter
+                var displayedGrDb by remember { mutableFloatStateOf(0f) }
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        val raw = LiveAudioSpectrum.readFreshLimiterReductionDb(maxAgeMs = 500L)
+                        displayedGrDb = if (raw >= displayedGrDb) {
+                            displayedGrDb + (raw - displayedGrDb) * 0.65f
+                        } else {
+                            val next = displayedGrDb + (raw - displayedGrDb) * 0.22f
+                            if (next < 0.04f) 0f else next
+                        }
+                        delay(50L)
+                    }
+                }
+                val isLimiting = displayedGrDb >= 0.1f
+                val isHeavyLimiting = displayedGrDb > 4.0f
+                val meterContainerColor by animateColorAsState(
+                    targetValue = when {
+                        isHeavyLimiting -> MaterialTheme.colorScheme.errorContainer
+                        isLimiting -> MaterialTheme.colorScheme.tertiaryContainer
+                        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    label = "limiter_meter_container"
+                )
+                val meterAccentColor by animateColorAsState(
+                    targetValue = when {
+                        isHeavyLimiting -> MaterialTheme.colorScheme.error
+                        isLimiting -> MaterialTheme.colorScheme.tertiary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                    },
+                    label = "limiter_meter_accent"
+                )
+                val meterTextColor by animateColorAsState(
+                    targetValue = when {
+                        isHeavyLimiting -> MaterialTheme.colorScheme.onErrorContainer
+                        isLimiting -> MaterialTheme.colorScheme.onTertiaryContainer
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    label = "limiter_meter_text"
+                )
+                val meterFraction = (displayedGrDb / 9f).coerceIn(0f, 1f)
+
                 Column {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -617,6 +663,59 @@ fun EqualizerDialog(
                             if (kotlin.math.abs(shownPreamp) > 0.05f) {
                                 TextButton(onClick = { applyPrecisionChange(0f, shownBalance, shownMono) }) {
                                     Text("Reset", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+                    Surface(
+                        color = meterContainerColor,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp, bottom = 2.dp)
+                            .testTag("eq_limiter_meter")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(meterAccentColor)
+                            )
+                            Text(
+                                text = if (isLimiting) {
+                                    String.format(Locale.US, "Limiting -%.1f dB", displayedGrDb)
+                                } else {
+                                    "Limiter ready"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = meterTextColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.weight(1f))
+                            Box(
+                                modifier = Modifier
+                                    .width(84.dp)
+                                    .height(3.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (meterFraction > 0.005f) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(meterFraction)
+                                            .height(3.dp)
+                                            .clip(CircleShape)
+                                            .background(meterAccentColor)
+                                    )
                                 }
                             }
                         }
@@ -975,7 +1074,8 @@ fun EditInfoDialog(
     onSaveExtended: ((title: String?, artist: String?, album: String?, genre: String?, year: Int?, trackNumber: Int?, albumArtist: String?) -> Unit)? = null,
     onPickCoverArt: (Uri) -> Unit,
     onDismiss: () -> Unit,
-    onSetRating: ((Int) -> Unit)? = null
+    onSetRating: ((Int) -> Unit)? = null,
+    onResetCoverArt: (() -> Unit)? = null
 ) {
     var title by remember(track.id) { mutableStateOf(track.displayTitle) }
     var artist by remember(track.id) { mutableStateOf(track.displayArtist) }
@@ -1008,9 +1108,10 @@ fun EditInfoDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                val hasCustomCover = track.artworkUri?.contains("/custom_${track.id}_") == true
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     ArtworkImage(
                         artworkUri = track.artworkUri,
@@ -1019,19 +1120,29 @@ fun EditInfoDialog(
                         size = 56.dp,
                         cornerRadius = 10.dp
                     )
-                    OutlinedButton(
-                        onClick = {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("edit_info_pick_art_button")
-                    ) {
-                        Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Pick Cover Art")
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("edit_info_pick_art_button")
+                        ) {
+                            Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Pick Cover Art")
+                        }
+                        if (hasCustomCover && onResetCoverArt != null) {
+                            TextButton(
+                                onClick = onResetCoverArt,
+                                modifier = Modifier.testTag("edit_info_reset_art_button")
+                            ) {
+                                Text("Reset Cover", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     }
                 }
 
@@ -1154,15 +1265,18 @@ fun EditInfoDialog(
         },
         dismissButton = {
             Row {
-                TextButton(onClick = {
-                    if (onSaveExtended != null) {
-                        onSaveExtended(null, null, null, null, null, null, null)
-                    } else {
-                        onSave(null, null, null)
-                    }
-                    onDismiss()
-                }) {
-                    Text("Reset", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(
+                    onClick = {
+                        if (onSaveExtended != null) {
+                            onSaveExtended(null, null, null, null, null, null, null)
+                        } else {
+                            onSave(null, null, null)
+                        }
+                        onDismiss()
+                    },
+                    modifier = Modifier.testTag("edit_info_reset_tags_button")
+                ) {
+                    Text("Reset Tags", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 TextButton(onClick = onDismiss) {
                     Text("Cancel")

@@ -49,7 +49,8 @@ data class BackupPlaylistRecord(
 data class BackupLyricRecord(
     val trackUri: String,
     val rawLrc: String,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val source: String = "manual"
 )
 
 data class BackupBookmarkRecord(
@@ -178,6 +179,7 @@ object BeatzBackupManager {
                     put("trackUri", uri)
                     put("rawLrc", l.rawLrc)
                     put("updatedAt", l.updatedAt)
+                    put("source", l.source)
                 }
             )
         }
@@ -322,7 +324,8 @@ object BeatzBackupManager {
                 lyrics += BackupLyricRecord(
                     trackUri = uri,
                     rawLrc = o.optString("rawLrc"),
-                    updatedAt = o.optLong("updatedAt", System.currentTimeMillis())
+                    updatedAt = o.optLong("updatedAt", System.currentTimeMillis()),
+                    source = o.optString("source", "manual").ifBlank { "manual" }
                 )
             }
         }

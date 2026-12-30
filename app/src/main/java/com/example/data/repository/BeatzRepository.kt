@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.map
 
 class BeatzRepository(private val dao: BeatzDao) {
     companion object {
-        const val MAX_QUEUES = 10
+        const val MAX_QUEUES = 20
     }
 
     val allTracks: Flow<List<TrackEntity>> = dao.observeAllTracks()
@@ -229,7 +229,11 @@ class BeatzRepository(private val dao: BeatzDao) {
         trackIds.distinct().forEach { id -> dao.setTrackRating(id, safe) }
     }
 
-    suspend fun upsertImportedTrack(track: TrackEntity, rawLrc: String? = null): Long {
+    suspend fun upsertImportedTrack(
+        track: TrackEntity,
+        rawLrc: String? = null,
+        lyricSource: String = LyricEntity.SOURCE_SIDECAR
+    ): Long {
         val insertedId = dao.insertTrack(track)
         val trackId = if (insertedId != -1L) {
             insertedId
@@ -238,11 +242,40 @@ class BeatzRepository(private val dao: BeatzDao) {
         }
         if (!rawLrc.isNullOrBlank()) {
             val existingLyric = dao.getLyricsByTrackId(trackId)
-            if (existingLyric == null) {
-                dao.upsertLyrics(LyricEntity(trackId = trackId, rawLrc = rawLrc))
+            val shouldWrite = existingLyric == null ||
+                LyricEntity.priorityOf(lyricSource) > LyricEntity.priorityOf(existingLyric.source) ||
+                (existingLyric.source == lyricSource && existingLyric.rawLrc.isBlank())
+            if (shouldWrite) {
+                dao.upsertLyrics(
+                    LyricEntity(
+                        trackId = trackId,
+                        rawLrc = rawLrc,
+                        source = lyricSource
+                    )
+                )
             }
         }
         return trackId
+    }
+
+    suspend fun maybeUpsertScannedLyrics(
+        trackId: Long,
+        rawLrc: String,
+        lyricSource: String
+    ): Boolean {
+        if (trackId <= 0L || rawLrc.isBlank()) return false
+        val existingLyric = dao.getLyricsByTrackId(trackId)
+        val shouldWrite = existingLyric == null ||
+            LyricEntity.priorityOf(lyricSource) > LyricEntity.priorityOf(existingLyric.source)
+        if (!shouldWrite) return false
+        dao.upsertLyrics(
+            LyricEntity(
+                trackId = trackId,
+                rawLrc = rawLrc,
+                source = lyricSource
+            )
+        )
+        return true
     }
 
     suspend fun updateTrackTags(trackId: Long, title: String?, artist: String?, album: String?) {
@@ -361,7 +394,13 @@ class BeatzRepository(private val dao: BeatzDao) {
         if (rawLrc.isBlank()) {
             dao.deleteLyrics(trackId)
         } else {
-            dao.upsertLyrics(LyricEntity(trackId = trackId, rawLrc = rawLrc))
+            dao.upsertLyrics(
+                LyricEntity(
+                    trackId = trackId,
+                    rawLrc = rawLrc,
+                    source = LyricEntity.SOURCE_MANUAL
+                )
+            )
         }
     }
 
@@ -648,7 +687,14 @@ class BeatzRepository(private val dao: BeatzDao) {
 
         payload.lyrics.forEach { l ->
             val id = idByUri[l.trackUri] ?: return@forEach
-            dao.upsertLyrics(LyricEntity(trackId = id, rawLrc = l.rawLrc, updatedAt = l.updatedAt))
+            dao.upsertLyrics(
+                LyricEntity(
+                    trackId = id,
+                    rawLrc = l.rawLrc,
+                    updatedAt = l.updatedAt,
+                    source = l.source
+                )
+            )
         }
 
         payload.bookmarks.forEach { b ->

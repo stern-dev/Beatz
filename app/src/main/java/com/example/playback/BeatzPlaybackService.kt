@@ -294,9 +294,18 @@ class BeatzPlaybackService : MediaSessionService() {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying) {
                 setPausedByDisconnectFlag(false)
+                @Suppress("OPT_IN_USAGE")
+                activeDeck.balanceProcessor.setSpectrumEnabled(true)
+                @Suppress("OPT_IN_USAGE")
+                standbyDeck.balanceProcessor.setSpectrumEnabled(false)
                 startWidgetProgressTicker()
                 startCrossfadeMonitor()
             } else {
+                @Suppress("OPT_IN_USAGE")
+                deckA.balanceProcessor.setSpectrumEnabled(false)
+                @Suppress("OPT_IN_USAGE")
+                deckB.balanceProcessor.setSpectrumEnabled(false)
+                LiveAudioSpectrum.clear()
                 stopWidgetProgressTicker()
                 stopCrossfadeMonitor()
                 saveCurrentQueueState()
@@ -1045,6 +1054,10 @@ class BeatzPlaybackService : MediaSessionService() {
             outgoing.player.removeListener(activePlayerListener)
 
             incoming.player.setAudioAttributes(mediaAudioAttributes, true)
+            @Suppress("OPT_IN_USAGE")
+            outgoing.balanceProcessor.setSpectrumEnabled(false)
+            @Suppress("OPT_IN_USAGE")
+            incoming.balanceProcessor.setSpectrumEnabled(true)
             activeDeck = incoming
             standbyDeck = outgoing
             outgoingFadeDeck = outgoing
@@ -1400,11 +1413,16 @@ class BeatzPlaybackService : MediaSessionService() {
         }
 
         serviceScope.cancel()
+        LiveAudioSpectrum.clear()
         if (::deckA.isInitialized) {
+            @Suppress("OPT_IN_USAGE")
+            deckA.balanceProcessor.setSpectrumEnabled(false)
             deckA.eqManager.release()
             deckA.player.release()
         }
         if (::deckB.isInitialized) {
+            @Suppress("OPT_IN_USAGE")
+            deckB.balanceProcessor.setSpectrumEnabled(false)
             deckB.eqManager.release()
             deckB.player.release()
         }

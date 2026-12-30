@@ -570,12 +570,13 @@ class BeatzViewModel(
                     val afterCount = repository.allTracks.first().size
                     val netNew = (afterCount - beforeCount).coerceAtLeast(0)
                     val folderLabel = if (result.folderCount > 0) " across ${result.folderCount} folder(s)" else ""
+                    val lyricNote = if (result.lyricsMatchedCount > 0) " • ${result.lyricsMatchedCount} lyrics" else ""
                     val msg = if (beforeCount == 0 || netNew == result.importedCount) {
-                        "Found ${result.importedCount} song(s)$folderLabel"
+                        "Found ${result.importedCount} song(s)$folderLabel$lyricNote"
                     } else if (netNew > 0) {
-                        "Added $netNew new song(s) • ${result.importedCount} total$folderLabel"
+                        "Added $netNew new song(s) • ${result.importedCount} total$folderLabel$lyricNote"
                     } else {
-                        "Library up to date • ${result.importedCount} song(s)$folderLabel"
+                        "Library up to date • ${result.importedCount} song(s)$folderLabel$lyricNote"
                     }
                     _messages.tryEmit(msg)
                 } else {
@@ -635,7 +636,10 @@ class BeatzViewModel(
                 var totalLyrics = 0
                 if (canScanMediaStore) {
                     val msRes = runCatching { importer.scanDeviceAudio() }.getOrNull()
-                    if (msRes != null) totalChecked += msRes.importedCount
+                    if (msRes != null) {
+                        totalChecked += msRes.importedCount
+                        totalLyrics += msRes.lyricsMatchedCount
+                    }
                 }
                 for (uriStr in uris) {
                     val result = runCatching { importer.importFolder(Uri.parse(uriStr)) }.getOrNull()
@@ -1884,6 +1888,18 @@ class BeatzViewModel(
             } else {
                 _messages.tryEmit("Could not read selected image")
             }
+        }
+    }
+
+    fun resetTrackCoverArt(track: TrackEntity) {
+        viewModelScope.launch {
+            val restored = importer.restoreDefaultArtwork(track)
+            repository.updateTrackArtwork(track.id, restored)
+            val refreshed = repository.allTracks.first().firstOrNull { it.id == track.id }
+            if (refreshed != null) {
+                playbackController.updateCurrentItemMetadata(refreshed)
+            }
+            _messages.tryEmit(if (restored != null) "Cover art restored" else "Custom cover art removed")
         }
     }
 

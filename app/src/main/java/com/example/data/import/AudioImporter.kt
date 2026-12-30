@@ -12,6 +12,7 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
+import com.example.data.local.LyricEntity
 import com.example.data.local.TrackEntity
 import com.example.data.repository.BeatzRepository
 import kotlinx.coroutines.Dispatchers
@@ -92,9 +93,11 @@ class AudioImporter(
 
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 OR ${MediaStore.Audio.Media.DURATION} >= 1000"
         val albumArtBase = Uri.parse("content://media/external/audio/albumart")
+        val sidecarLrcByFolderBase = queryVisibleSidecarLrcFiles()
         val trackIds = mutableListOf<Long>()
         val discoveredFolders = mutableSetOf<String>()
         var imported = 0
+        var lyricsMatched = 0
 
         try {
             context.contentResolver.query(
@@ -134,12 +137,10 @@ class AudioImporter(
                     if (ext.isNotEmpty() && ext !in supportedExtensions) continue
 
                     val contentUri = ContentUris.withAppendedId(collection, mediaId)
+                    val dataPath = if (dataCol >= 0) cursor.getString(dataCol).orEmpty() else ""
                     val rawFolder = when {
                         relPathCol >= 0 -> cursor.getString(relPathCol)?.trim('/') ?: ""
-                        dataCol >= 0 -> {
-                            val dataPath = cursor.getString(dataCol).orEmpty()
-                            File(dataPath).parentFile?.path?.substringAfter("/0/")?.trim('/') ?: ""
-                        }
+                        dataCol >= 0 -> File(dataPath).parentFile?.path?.substringAfter("/0/")?.trim('/') ?: ""
                         else -> ""
                     }
                     val folderPath = rawFolder.ifBlank { "Device Audio" }
@@ -180,17 +181,41 @@ class AudioImporter(
                         trackNumber = trackNumber,
                         albumArtist = albumArtist
                     )
-                    val id = repository.upsertImportedTrack(entity, rawLrc = null)
+
+                    val baseName = fileName.substringBeforeLast('.').lowercase()
+                    val sidecarUri = sidecarLrcByFolderBase["${folderPath.lowercase()}/$baseName"]
+                        ?: findSiblingLrcFileUri(dataPath, baseName)
+                    val sidecarText = sidecarUri?.let { readTextSafely(it) }?.takeIf { it.isNotBlank() }
+
+                    val id = repository.upsertImportedTrack(
+                        track = entity,
+                        rawLrc = sidecarText,
+                        lyricSource = LyricEntity.SOURCE_SIDECAR
+                    )
                     if (id > 0L) {
                         trackIds.add(id)
                         imported++
+                        if (sidecarText != null) {
+                            lyricsMatched++
+                        } else {
+                            // Try embedded lyrics only if track has no sidecar/manual lyrics yet
+                            val embeddedText = EmbeddedLyricsExtractor.extractLyrics(context, contentUri, ext)
+                            if (!embeddedText.isNullOrBlank()) {
+                                val updated = repository.maybeUpsertScannedLyrics(
+                                    trackId = id,
+                                    rawLrc = embeddedText,
+                                    lyricSource = LyricEntity.SOURCE_EMBEDDED
+                                )
+                                if (updated) lyricsMatched++
+                            }
+                        }
                     }
                 }
             }
         } catch (_: SecurityException) {
             return@withContext ImportResult(
                 importedCount = imported,
-                lyricsMatchedCount = 0,
+                lyricsMatchedCount = lyricsMatched,
                 trackIds = trackIds,
                 folderCount = discoveredFolders.size,
                 accessDenied = true,
@@ -199,7 +224,7 @@ class AudioImporter(
         } catch (e: Exception) {
             return@withContext ImportResult(
                 importedCount = imported,
-                lyricsMatchedCount = 0,
+                lyricsMatchedCount = lyricsMatched,
                 trackIds = trackIds,
                 folderCount = discoveredFolders.size,
                 errorMessage = e.message ?: "Could not scan device music"
@@ -208,7 +233,7 @@ class AudioImporter(
 
         ImportResult(
             importedCount = imported,
-            lyricsMatchedCount = 0,
+            lyricsMatchedCount = lyricsMatched,
             trackIds = trackIds,
             folderCount = discoveredFolders.size
         )
@@ -284,10 +309,13 @@ class AudioImporter(
 
         for ((docFile, folderPath, folderName) in audioEntries) {
             val fileName = runCatching { docFile.name }.getOrNull() ?: "Track"
+            val ext = fileName.substringAfterLast('.', "").lowercase()
             val baseName = fileName.substringBeforeLast('.').lowercase()
             val lrcUri = lyricsByFolderAndBase["$folderPath/$baseName"]
-            val rawLrc = lrcUri?.let { readTextSafely(it) }
-            if (!rawLrc.isNullOrBlank()) lyricsMatched++
+            val sidecarLrc = lrcUri?.let { readTextSafely(it) }?.takeIf { it.isNotBlank() }
+            val resolvedLrc = sidecarLrc ?: EmbeddedLyricsExtractor.extractLyrics(context, docFile.uri, ext)
+            val resolvedSource = if (sidecarLrc != null) LyricEntity.SOURCE_SIDECAR else LyricEntity.SOURCE_EMBEDDED
+            if (!resolvedLrc.isNullOrBlank()) lyricsMatched++
 
             val track = buildTrackEntity(
                 uri = docFile.uri,
@@ -295,7 +323,7 @@ class AudioImporter(
                 folderPath = folderPath,
                 folderName = folderName
             )
-            val id = repository.upsertImportedTrack(track, rawLrc)
+            val id = repository.upsertImportedTrack(track, resolvedLrc, resolvedSource)
             if (id > 0L) {
                 trackIds.add(id)
                 imported++
@@ -315,6 +343,7 @@ class AudioImporter(
         if (uris.isEmpty()) return@withContext ImportResult(0, 0, emptyList())
         val trackIds = mutableListOf<Long>()
         var imported = 0
+        var lyricsMatched = 0
 
         for (uri in uris) {
             runCatching {
@@ -337,14 +366,20 @@ class AudioImporter(
                 folderPath = folderName,
                 folderName = folderName
             )
-            val id = repository.upsertImportedTrack(track, rawLrc = null)
+            val embeddedLrc = EmbeddedLyricsExtractor.extractLyrics(context, uri, ext)
+            val id = repository.upsertImportedTrack(
+                track = track,
+                rawLrc = embeddedLrc,
+                lyricSource = LyricEntity.SOURCE_EMBEDDED
+            )
             if (id > 0L) {
                 trackIds.add(id)
                 imported++
+                if (!embeddedLrc.isNullOrBlank()) lyricsMatched++
             }
         }
 
-        ImportResult(imported, 0, trackIds)
+        ImportResult(imported, lyricsMatched, trackIds)
     }
 
     private fun buildTrackEntity(
@@ -443,6 +478,88 @@ class AudioImporter(
                 }
             } ?: return@runCatching null
             Uri.fromFile(outFile).toString()
+        }.getOrNull()
+    }
+
+    suspend fun restoreDefaultArtwork(track: TrackEntity): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            artworkCacheDir.listFiles { f -> f.name.startsWith("custom_${track.id}_") }?.forEach { it.delete() }
+            val contentUri = runCatching { Uri.parse(track.contentUri) }.getOrNull() ?: return@runCatching null
+
+            // Try MediaStore album art lookup for device-scanned audio
+            if (contentUri.scheme == "content" && contentUri.authority == MediaStore.AUTHORITY) {
+                val projection = arrayOf(MediaStore.Audio.Media.ALBUM_ID)
+                val albumId = context.contentResolver.query(contentUri, projection, null, null, null)?.use { c ->
+                    val col = c.getColumnIndex(MediaStore.Audio.Media.ALBUM_ID)
+                    if (c.moveToFirst() && col >= 0 && !c.isNull(col)) c.getLong(col) else -1L
+                } ?: -1L
+                if (albumId > 0L) {
+                    return@runCatching ContentUris.withAppendedId(
+                        Uri.parse("content://media/external/audio/albumart"),
+                        albumId
+                    ).toString()
+                }
+            }
+
+            // Otherwise re-check embedded artwork cache
+            val hash = sha256Short(track.contentUri)
+            val cachedFile = File(artworkCacheDir, "art_$hash.jpg")
+            if (cachedFile.exists()) return@runCatching Uri.fromFile(cachedFile).toString()
+
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, contentUri)
+                val embedded = retriever.embeddedPicture
+                if (embedded != null && embedded.isNotEmpty()) {
+                    FileOutputStream(cachedFile).use { it.write(embedded) }
+                    return@runCatching Uri.fromFile(cachedFile).toString()
+                }
+            } finally {
+                runCatching { retriever.release() }
+            }
+            null
+        }.getOrNull()
+    }
+
+    private fun queryVisibleSidecarLrcFiles(): Map<String, Uri> {
+        val result = mutableMapOf<String, Uri>()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return result
+        runCatching {
+            val filesUri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+            val projection = arrayOf(
+                MediaStore.Files.FileColumns._ID,
+                MediaStore.Files.FileColumns.DISPLAY_NAME,
+                MediaStore.Files.FileColumns.RELATIVE_PATH
+            )
+            val selection = "${MediaStore.Files.FileColumns.DISPLAY_NAME} LIKE ?"
+            val args = arrayOf("%.lrc")
+            context.contentResolver.query(filesUri, projection, selection, args, null)?.use { c ->
+                val idCol = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+                val nameCol = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                val relCol = c.getColumnIndex(MediaStore.Files.FileColumns.RELATIVE_PATH)
+                while (c.moveToNext()) {
+                    val name = c.getString(nameCol)?.takeIf { it.isNotBlank() } ?: continue
+                    val base = name.substringBeforeLast('.').lowercase()
+                    val folder = (if (relCol >= 0) c.getString(relCol) else null)?.trim('/')?.lowercase().orEmpty()
+                    if (base.isNotEmpty()) {
+                        result["$folder/$base"] = ContentUris.withAppendedId(filesUri, c.getLong(idCol))
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    private fun findSiblingLrcFileUri(audioDataPath: String, baseNameLower: String): Uri? {
+        if (audioDataPath.isBlank()) return null
+        return runCatching {
+            val parent = File(audioDataPath).parentFile ?: return@runCatching null
+            val direct = File(parent, "${File(audioDataPath).nameWithoutExtension}.lrc")
+            if (direct.exists() && direct.canRead()) return@runCatching Uri.fromFile(direct)
+            parent.listFiles { f ->
+                f.isFile && f.extension.equals("lrc", ignoreCase = true) &&
+                    f.nameWithoutExtension.equals(baseNameLower, ignoreCase = true)
+            }?.firstOrNull()?.takeIf { it.canRead() }?.let { Uri.fromFile(it) }
         }.getOrNull()
     }
 
