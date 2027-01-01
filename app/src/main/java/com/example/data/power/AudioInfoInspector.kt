@@ -20,14 +20,15 @@ data class AudioTechnicalInfo(
     val channelsLabel: String,
     val fileSizeLabel: String,
     val embeddedCoverLabel: String,
-    val locationLabel: String
+    val locationLabel: String,
+    val cueSegmentLabel: String? = null
 )
 
 object AudioInfoInspector {
 
     suspend fun inspect(context: Context, track: TrackEntity): AudioTechnicalInfo =
         withContext(Dispatchers.IO) {
-            val uri = Uri.parse(track.contentUri)
+            val uri = Uri.parse(track.effectiveSourceUri)
             var mime = ""
             var trackCodecMime = ""
             var bitrateBps = 0L
@@ -140,6 +141,13 @@ object AudioInfoInspector {
             }
             val fileSizeLabel = formatBytes(sizeBytes)
             val locationLabel = "${track.folderPath}/${track.fileName}".trimStart('/')
+            val cueSegmentLabel = if (track.isCueSplit) {
+                val startTxt = formatCueMs(track.clipStartMs)
+                val endTxt = track.clipEndMs?.let { formatCueMs(it) } ?: "End"
+                "$startTxt – $endTxt"
+            } else {
+                null
+            }
 
             AudioTechnicalInfo(
                 formatLabel = formatLabel,
@@ -149,9 +157,19 @@ object AudioInfoInspector {
                 channelsLabel = channelsLabel,
                 fileSizeLabel = fileSizeLabel,
                 embeddedCoverLabel = embeddedCoverLabel,
-                locationLabel = locationLabel
+                locationLabel = locationLabel,
+                cueSegmentLabel = cueSegmentLabel
             )
         }
+
+    private fun formatCueMs(ms: Long): String {
+        val safe = ms.coerceAtLeast(0L)
+        val totalSec = safe / 1000L
+        val mins = totalSec / 60L
+        val secs = totalSec % 60L
+        val hundredths = (safe % 1000L) / 10L
+        return String.format(Locale.US, "%02d:%02d.%02d", mins, secs, hundredths)
+    }
 
     private fun formatBytes(bytes: Long): String = when {
         bytes < 0L -> "Unknown"

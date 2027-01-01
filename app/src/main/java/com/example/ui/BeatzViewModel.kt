@@ -608,10 +608,12 @@ class BeatzViewModel(
                         repository.replaceQueueTracks(activeId, result.trackIds, 0, 0L)
                         syncActiveQueueToPlayer(autoPlay = false)
                     }
-                    val lyricNote = if (result.lyricsMatchedCount > 0) {
-                        " (${result.lyricsMatchedCount} .lrc matched)"
-                    } else ""
-                    _messages.tryEmit("Imported ${result.importedCount} tracks$lyricNote")
+                    val notes = buildList {
+                        if (result.cueSplitCount > 0) add("${result.cueSplitCount} from CUE")
+                        if (result.lyricsMatchedCount > 0) add("${result.lyricsMatchedCount} .lrc matched")
+                    }
+                    val noteSuffix = if (notes.isNotEmpty()) " (${notes.joinToString(", ")})" else ""
+                    _messages.tryEmit("Imported ${result.importedCount} tracks$noteSuffix")
                 } else {
                     _messages.tryEmit("No supported audio files found in folder")
                 }
@@ -634,6 +636,7 @@ class BeatzViewModel(
                 val beforeCount = repository.allTracks.first().size
                 var totalChecked = 0
                 var totalLyrics = 0
+                var totalCue = 0
                 if (canScanMediaStore) {
                     val msRes = runCatching { importer.scanDeviceAudio() }.getOrNull()
                     if (msRes != null) {
@@ -646,15 +649,19 @@ class BeatzViewModel(
                     if (result != null && !result.accessDenied) {
                         totalChecked += result.importedCount
                         totalLyrics += result.lyricsMatchedCount
+                        totalCue += result.cueSplitCount
                     }
                 }
                 val afterCount = repository.allTracks.first().size
                 val netNew = (afterCount - beforeCount).coerceAtLeast(0)
-                val lyricNote = if (totalLyrics > 0) " • $totalLyrics .lrc" else ""
+                val extras = buildString {
+                    if (totalCue > 0) append(" • $totalCue CUE")
+                    if (totalLyrics > 0) append(" • $totalLyrics .lrc")
+                }
                 val msg = if (netNew > 0) {
-                    "Rescan added $netNew new track(s)$lyricNote"
+                    "Rescan added $netNew new track(s)$extras"
                 } else {
-                    "Rescanned: $totalChecked track(s) checked$lyricNote"
+                    "Rescanned: $totalChecked track(s) checked$extras"
                 }
                 _messages.tryEmit(msg)
             } finally {
@@ -1540,6 +1547,21 @@ class BeatzViewModel(
         }
     }
 
+    fun setVisualizerTheme(theme: com.example.ui.theme.VisualizerColorTheme) {
+        viewModelScope.launch {
+            preferencesRepo.setVisualizerTheme(theme.name)
+            _messages.tryEmit("Visualizer: ${theme.displayName}")
+        }
+    }
+
+    fun cycleVisualizerTheme() {
+        val current = com.example.ui.theme.VisualizerColorTheme.fromName(uiState.value.preferences.visualizerTheme)
+        val next = current.next()
+        viewModelScope.launch {
+            preferencesRepo.setVisualizerTheme(next.name)
+        }
+    }
+
     fun toggleVolumeNormalization() {
         val next = !uiState.value.preferences.volumeNormalizationEnabled
         viewModelScope.launch {
@@ -2243,6 +2265,10 @@ class BeatzViewModel(
                         for (i in 0 until arr.length()) ex += arr.optString(i)
                     }
                     preferencesRepo.setExcludedFolders(ex)
+                }
+                if (p.has("visualizerTheme")) {
+                    val restored = com.example.ui.theme.VisualizerColorTheme.fromName(p.optString("visualizerTheme"))
+                    preferencesRepo.setVisualizerTheme(restored.name)
                 }
             }
             syncActiveQueueToPlayer(autoPlay = false)

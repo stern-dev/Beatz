@@ -431,7 +431,8 @@ fun EqualizerDialog(
 
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    contentPadding = PaddingValues(vertical = 2.dp)
+                    contentPadding = PaddingValues(vertical = 2.dp),
+                    modifier = Modifier.testTag("eq_preset_row")
                 ) {
                     items(EqPreset.entries) { preset ->
                         FilterChip(
@@ -443,9 +444,20 @@ fun EqualizerDialog(
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                                 selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                 selectedLabelColor = MaterialTheme.colorScheme.primary
-                            )
+                            ),
+                            modifier = Modifier.testTag("eq_preset_chip_${preset.name.lowercase()}")
                         )
                     }
+                }
+                if (shownPreset.description.isNotBlank()) {
+                    Text(
+                        text = "${shownPreset.displayName} • ${shownPreset.description}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("eq_preset_description")
+                    )
                 }
 
                 // Interactive Frequency Response Curve
@@ -2141,6 +2153,10 @@ fun AudioDetailsDialog(
                     InfoDetailRow("Sample Rate", info.sampleRateLabel)
                     InfoDetailRow("Channels", info.channelsLabel)
                     InfoDetailRow("File Size", info.fileSizeLabel)
+                    if (info.cueSegmentLabel != null) {
+                        InfoDetailRow("CUE Track", "Virtual split (lossless)")
+                        InfoDetailRow("Segment", info.cueSegmentLabel)
+                    }
                     InfoDetailRow("Cover Art", info.embeddedCoverLabel)
                     InfoDetailRow("Lyrics", lyricsStatus)
                     InfoDetailRow("Location", info.locationLabel)

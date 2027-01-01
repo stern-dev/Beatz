@@ -27,7 +27,8 @@ data class ImportResult(
     val trackIds: List<Long>,
     val folderCount: Int = 0,
     val accessDenied: Boolean = false,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val cueSplitCount: Int = 0
 )
 
 class AudioImporter(
@@ -259,6 +260,7 @@ class AudioImporter(
 
         val rootFolderName = runCatching { root.name }.getOrNull() ?: extractReadableFolderName(treeUri)
         val audioEntries = mutableListOf<Triple<DocumentFile, String, String>>() // file, folderPath, folderName
+        val cueEntries = mutableListOf<Triple<DocumentFile, String, String>>() // cue file, folderPath, folderName
         val lyricsByFolderAndBase = mutableMapOf<String, Uri>() // "folderPath/baseName" -> lrc uri
         val discoveredFolders = mutableSetOf<String>()
         var hitSecurityError = false
@@ -280,12 +282,18 @@ class AudioImporter(
                 } else if (runCatching { child.isFile }.getOrDefault(false)) {
                     val ext = name.substringAfterLast('.', "").lowercase()
                     val base = name.substringBeforeLast('.').lowercase()
-                    if (ext in supportedExtensions) {
-                        val fp = relativePath.ifBlank { rootFolderName }
-                        discoveredFolders += fp
-                        audioEntries.add(Triple(child, fp, displayFolderName))
-                    } else if (ext == "lrc") {
-                        lyricsByFolderAndBase["${relativePath.ifBlank { rootFolderName }}/$base"] = child.uri
+                    val fp = relativePath.ifBlank { rootFolderName }
+                    when {
+                        ext in supportedExtensions -> {
+                            discoveredFolders += fp
+                            audioEntries.add(Triple(child, fp, displayFolderName))
+                        }
+                        ext == "cue" -> {
+                            cueEntries.add(Triple(child, fp, displayFolderName))
+                        }
+                        ext == "lrc" -> {
+                            lyricsByFolderAndBase["$fp/$base"] = child.uri
+                        }
                     }
                 }
             }
@@ -304,10 +312,81 @@ class AudioImporter(
         }
 
         var imported = 0
+        var cueSplitCount = 0
         var lyricsMatched = 0
         val trackIds = mutableListOf<Long>()
+        val consumedByCue = mutableSetOf<String>()
 
+        // Index audio files by folder for fast case-insensitive .cue resolution
+        val audioByFolderExact = mutableMapOf<String, Triple<DocumentFile, String, String>>()
+        val audioByFolderBase = mutableMapOf<String, Triple<DocumentFile, String, String>>()
+        for (entry in audioEntries) {
+            val fName = runCatching { entry.first.name }.getOrNull()?.lowercase() ?: continue
+            val fBase = fName.substringBeforeLast('.')
+            audioByFolderExact["${entry.second}/$fName"] = entry
+            audioByFolderBase.putIfAbsent("${entry.second}/$fBase", entry)
+        }
+
+        // Process .cue sheets first so split album rips become individual virtual tracks
+        val masterMetaCache = mutableMapOf<String, TrackEntity>()
+        for ((cueDoc, folderPath, folderName) in cueEntries) {
+            val sheet = CueSheetParser.readAndParse(context, cueDoc.uri) ?: continue
+            for (cueTrack in sheet.tracks) {
+                val refFileName = cueTrack.fileRef.substringAfterLast('/').substringAfterLast('\\').lowercase()
+                val refBase = refFileName.substringBeforeLast('.')
+                val matched = audioByFolderExact["$folderPath/$refFileName"]
+                    ?: audioByFolderBase["$folderPath/$refBase"]
+                    ?: continue
+                val audioDoc = matched.first
+                val audioUriStr = audioDoc.uri.toString()
+                val audioFileName = runCatching { audioDoc.name }.getOrNull() ?: refFileName
+                val master = masterMetaCache.getOrPut(audioUriStr) {
+                    buildTrackEntity(
+                        uri = audioDoc.uri,
+                        fileName = audioFileName,
+                        folderPath = folderPath,
+                        folderName = folderName
+                    )
+                }
+
+                val safeStart = cueTrack.clipStartMs.coerceAtLeast(0L)
+                val effectiveEnd = cueTrack.clipEndMs?.takeIf { it > safeStart }
+                    ?: master.durationMs.takeIf { it > safeStart }
+                val segDuration = if (effectiveEnd != null) {
+                    (effectiveEnd - safeStart).coerceAtLeast(1000L)
+                } else {
+                    0L
+                }
+                val syntheticUri = "$audioUriStr#cue=${cueTrack.trackNumber.toString().padStart(2, '0')}"
+                val splitEntity = master.copy(
+                    id = 0L,
+                    contentUri = syntheticUri,
+                    title = cueTrack.title,
+                    artist = cueTrack.artist,
+                    album = cueTrack.album.ifBlank { master.album },
+                    albumArtist = cueTrack.albumArtist.ifBlank { master.albumArtist },
+                    genre = cueTrack.genre.ifBlank { master.genre },
+                    year = cueTrack.year ?: master.year,
+                    trackNumber = cueTrack.trackNumber,
+                    durationMs = segDuration,
+                    clipStartMs = safeStart,
+                    clipEndMs = cueTrack.clipEndMs?.takeIf { it > safeStart },
+                    sourceUri = audioUriStr,
+                    cueSheetUri = cueDoc.uri.toString()
+                )
+                val id = repository.upsertImportedTrack(splitEntity, null, LyricEntity.SOURCE_SIDECAR)
+                if (id > 0L) {
+                    trackIds.add(id)
+                    imported++
+                    cueSplitCount++
+                    consumedByCue += audioUriStr
+                }
+            }
+        }
+
+        // Import remaining regular audio files (skipping unsplit masters already handled by .cue)
         for ((docFile, folderPath, folderName) in audioEntries) {
+            if (docFile.uri.toString() in consumedByCue) continue
             val fileName = runCatching { docFile.name }.getOrNull() ?: "Track"
             val ext = fileName.substringAfterLast('.', "").lowercase()
             val baseName = fileName.substringBeforeLast('.').lowercase()
@@ -335,7 +414,8 @@ class AudioImporter(
             lyricsMatchedCount = lyricsMatched,
             trackIds = trackIds,
             folderCount = discoveredFolders.size,
-            accessDenied = hitSecurityError && imported == 0
+            accessDenied = hitSecurityError && imported == 0,
+            cueSplitCount = cueSplitCount
         )
     }
 
@@ -484,7 +564,7 @@ class AudioImporter(
     suspend fun restoreDefaultArtwork(track: TrackEntity): String? = withContext(Dispatchers.IO) {
         runCatching {
             artworkCacheDir.listFiles { f -> f.name.startsWith("custom_${track.id}_") }?.forEach { it.delete() }
-            val contentUri = runCatching { Uri.parse(track.contentUri) }.getOrNull() ?: return@runCatching null
+            val contentUri = runCatching { Uri.parse(track.effectiveSourceUri) }.getOrNull() ?: return@runCatching null
 
             // Try MediaStore album art lookup for device-scanned audio
             if (contentUri.scheme == "content" && contentUri.authority == MediaStore.AUTHORITY) {

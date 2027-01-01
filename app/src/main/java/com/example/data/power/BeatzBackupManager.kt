@@ -122,6 +122,12 @@ object BeatzBackupManager {
                     put("savedPositionMs", t.savedPositionMs)
                     put("rememberPositionOverride", t.rememberPositionOverride ?: JSONObject.NULL)
                     put("rating", t.rating.coerceIn(0, 5))
+                    if (t.isCueSplit) {
+                        put("clipStartMs", t.clipStartMs)
+                        put("clipEndMs", t.clipEndMs ?: JSONObject.NULL)
+                        put("sourceUri", t.sourceUri ?: JSONObject.NULL)
+                        put("cueSheetUri", t.cueSheetUri ?: JSONObject.NULL)
+                    }
                 }
             )
         }
@@ -237,6 +243,7 @@ object BeatzBackupManager {
             put("notificationCustomActions", prefs.notificationCustomActions)
             put("widgetExtraAction", prefs.widgetExtraAction)
             put("widgetShowQueueName", prefs.widgetShowQueueName)
+            put("visualizerTheme", prefs.visualizerTheme)
         }
         root.put("preferences", prefsObj)
         return root.toString(2)

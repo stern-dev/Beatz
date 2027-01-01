@@ -45,8 +45,18 @@ data class TrackEntity(
     val overrideAlbumArtist: String? = null,
     val savedPositionMs: Long = 0L,
     val rememberPositionOverride: Boolean? = null,
-    val rating: Int = 0
+    val rating: Int = 0,
+    val clipStartMs: Long = 0L,
+    val clipEndMs: Long? = null,
+    val sourceUri: String? = null,
+    val cueSheetUri: String? = null
 ) {
+    val effectiveSourceUri: String
+        get() = sourceUri?.takeIf { it.isNotBlank() } ?: contentUri
+
+    val isCueSplit: Boolean
+        get() = clipStartMs > 0L || clipEndMs != null || !cueSheetUri.isNullOrBlank()
+
     val displayTitle: String
         get() = overrideTitle?.takeIf { it.isNotBlank() } ?: title.ifBlank { fileName.substringBeforeLast('.') }
 
@@ -247,12 +257,26 @@ enum class RepeatModeOption(val label: String) {
     ONE("One")
 }
 
-enum class EqPreset(val displayName: String, val gainsDb: List<Float>) {
-    FLAT("Flat", listOf(0f, 0f, 0f, 0f, 0f)),
-    BASS_BOOST("Bass Boost", listOf(6.5f, 4.0f, 0f, -0.5f, 1.0f)),
-    VOCAL("Vocal", listOf(-2.0f, 0.5f, 5.0f, 4.0f, 1.0f)),
-    TREBLE("Treble", listOf(-1.0f, -0.5f, 1.0f, 4.5f, 6.5f)),
-    CUSTOM("Custom", listOf(0f, 0f, 0f, 0f, 0f));
+enum class EqPreset(
+    val displayName: String,
+    val gainsDb: List<Float>,
+    val description: String = ""
+) {
+    FLAT("Flat", listOf(0f, 0f, 0f, 0f, 0f), "Neutral studio response"),
+    BASS_BOOST("Bass Boost", listOf(6.5f, 4.0f, 0f, -0.5f, 1.0f), "Rich low-end weight"),
+    DEEP_SUB("Deep Sub", listOf(8.0f, 4.5f, -1.0f, -1.0f, 0.5f), "Warm sub-bass extension"),
+    VOCAL("Vocal", listOf(-2.0f, 0.5f, 5.0f, 4.0f, 1.0f), "Forward mid-range clarity"),
+    TREBLE("Treble", listOf(-1.0f, -0.5f, 1.0f, 4.5f, 6.5f), "Crisp airy top end"),
+    ROCK("Rock", listOf(4.0f, 1.5f, -1.5f, 2.5f, 4.5f), "Punchy guitars & snare snap"),
+    POP("Pop", listOf(1.5f, 3.0f, 2.5f, 1.0f, 2.0f), "Lively vocal-forward balance"),
+    ELECTRONIC("Electronic", listOf(5.5f, 3.0f, -1.0f, 2.5f, 5.0f), "Tight kick & sparkling highs"),
+    HIP_HOP("Hip-Hop", listOf(6.5f, 3.5f, -1.5f, 1.0f, 2.5f), "Heavy lows & crisp hi-hats"),
+    JAZZ("Jazz", listOf(2.0f, 1.0f, 1.5f, 2.5f, 3.0f), "Smooth brass & upright warmth"),
+    CLASSICAL("Classical", listOf(2.5f, 1.0f, 0.0f, 2.0f, 3.5f), "Open stage & string detail"),
+    ACOUSTIC("Acoustic", listOf(1.5f, 2.5f, 1.5f, 2.5f, 2.0f), "Natural body & pluck detail"),
+    LATE_NIGHT("Late Night", listOf(3.0f, 1.5f, -1.0f, -1.5f, -2.5f), "Gentle highs at low volume"),
+    PODCAST("Podcast", listOf(-3.5f, 0.5f, 5.5f, 4.0f, -1.0f), "Focused speech intelligibility"),
+    CUSTOM("Custom", listOf(0f, 0f, 0f, 0f, 0f), "Hand-tuned equalizer curve");
 
     companion object {
         val BAND_LABELS = listOf("60Hz", "230Hz", "910Hz", "3.6kHz", "14kHz")

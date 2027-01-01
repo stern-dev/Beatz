@@ -548,6 +548,10 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                                             eqDialogInitialDeviceKey = state.preferences.activeAudioDeviceKey
                                             showEqDialog = true
                                         },
+                                        visualizerTheme = com.example.ui.theme.VisualizerColorTheme.fromName(
+                                            state.preferences.visualizerTheme
+                                        ),
+                                        onCycleVisualizerTheme = viewModel::cycleVisualizerTheme,
                                         topContentPadding = nowPlayingTopPad
                                     )
                                 } else {
@@ -1206,6 +1210,11 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                 "$count device profile(s) • $status"
             },
             onOpenEqProfiles = { showEqProfiles = true },
+            visualizerTheme = com.example.ui.theme.VisualizerColorTheme.fromName(
+                state.preferences.visualizerTheme
+            ),
+            currentArtworkUri = state.currentTrack?.artworkUri,
+            onSelectVisualizerTheme = viewModel::setVisualizerTheme,
             onDismiss = { showSettings = false },
             powerSectionsContent = {
                 SettingsPowerSections(

@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -73,6 +74,10 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -82,10 +87,13 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.ui.theme.AppTheme
 import com.example.ui.theme.GlassAmbientBackdrop
+import com.example.ui.theme.VisualizerColorTheme
+import com.example.ui.theme.VisualizerGradient
 import com.example.ui.theme.glassBarColor
 import com.example.ui.theme.glassContainerColor
 import com.example.ui.theme.glassDividerColor
 import com.example.ui.theme.glassPanel
+import com.example.ui.theme.rememberArtworkPalette
 import kotlin.math.abs
 
 private val SETTINGS_CROSSFADE_OPTIONS = listOf(0, 2, 4, 6, 8)
@@ -142,6 +150,9 @@ fun SettingsScreen(
     onScanDeviceMusic: () -> Unit = {},
     eqProfilesSummary: String = "",
     onOpenEqProfiles: () -> Unit = {},
+    visualizerTheme: VisualizerColorTheme = VisualizerColorTheme.ARTWORK_VIVID,
+    currentArtworkUri: String? = null,
+    onSelectVisualizerTheme: (VisualizerColorTheme) -> Unit = {},
     powerSectionsContent: (@Composable () -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
@@ -206,6 +217,7 @@ fun SettingsScreen(
                             if (amoledBlackEnabled && selectedTheme.isDark) add("AMOLED")
                             if (glassmorphismEnabled) add("Glass")
                             if (vinylArtworkStyle) add("Vinyl")
+                            if (visualizerTheme != VisualizerColorTheme.ARTWORK_VIVID) add(visualizerTheme.displayName)
                         }.joinToString(" • ")
                         CollapsibleSettingsCategory(
                             title = "Appearance",
@@ -357,6 +369,50 @@ fun SettingsScreen(
                                             ),
                                             modifier = Modifier.testTag("settings_vinyl_switch")
                                         )
+                                    }
+                                    HorizontalDivider(color = glassDividerColor())
+                                    val previewPalette = rememberArtworkPalette(
+                                        artworkUri = currentArtworkUri,
+                                        fallbackPrimary = MaterialTheme.colorScheme.primary,
+                                        fallbackSecondary = MaterialTheme.colorScheme.tertiary
+                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 6.dp, bottom = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 16.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = "Visualizer Palette",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "Dynamic gradients from current cover art",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            modifier = Modifier.testTag("settings_visualizer_theme_row")
+                                        ) {
+                                            items(VisualizerColorTheme.entries) { preset ->
+                                                VisualizerSwatchCard(
+                                                    preset = preset,
+                                                    gradient = remember(preset, previewPalette) {
+                                                        preset.resolveGradient(previewPalette)
+                                                    },
+                                                    selected = preset == visualizerTheme,
+                                                    onClick = { onSelectVisualizerTheme(preset) }
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1044,6 +1100,112 @@ private fun SettingsCard(content: @Composable () -> Unit) {
             )
     ) {
         content()
+    }
+}
+
+@Composable
+private fun VisualizerSwatchCard(
+    preset: VisualizerColorTheme,
+    gradient: VisualizerGradient,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val borderColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+    val containerColor = if (selected) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = containerColor,
+        border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor),
+        modifier = Modifier
+            .width(142.dp)
+            .clickable(onClick = onClick)
+            .testTag("visualizer_card_${preset.name.lowercase()}")
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                    .padding(horizontal = 12.dp, vertical = 7.dp)
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val heights = floatArrayOf(0.42f, 0.78f, 0.96f, 0.62f, 0.86f)
+                    val peaks = floatArrayOf(0.56f, 0.90f, 1.0f, 0.78f, 0.95f)
+                    val count = heights.size
+                    val gap = 6.dp.toPx()
+                    val barW = ((size.width - gap * (count - 1)) / count).coerceAtLeast(4.dp.toPx())
+                    val capH = 2.5.dp.toPx()
+                    val capGap = 2.dp.toPx()
+                    val brush = Brush.verticalGradient(
+                        colors = listOf(gradient.top, gradient.mid, gradient.bottom),
+                        startY = 0f,
+                        endY = size.height
+                    )
+                    for (i in 0 until count) {
+                        val h = (heights[i] * size.height).coerceAtLeast(4.dp.toPx())
+                        val x = i * (barW + gap)
+                        val barTop = size.height - h
+                        drawRoundRect(
+                            brush = brush,
+                            topLeft = Offset(x, barTop),
+                            size = Size(barW, h),
+                            cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+                        )
+                        val peakH = (peaks[i] * size.height).coerceAtLeast(h)
+                        val capTop = (size.height - peakH - capGap - capH)
+                            .coerceIn(0f, (barTop - capGap - capH).coerceAtLeast(0f))
+                        drawRoundRect(
+                            color = gradient.peakCap,
+                            topLeft = Offset(x, capTop),
+                            size = Size(barW, capH),
+                            cornerRadius = CornerRadius(capH / 2f, capH / 2f)
+                        )
+                    }
+                }
+                if (selected) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(16.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Selected visualizer palette",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(10.dp)
+                        )
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = preset.displayName.removePrefix("Artwork "),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = preset.tagline,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }
 

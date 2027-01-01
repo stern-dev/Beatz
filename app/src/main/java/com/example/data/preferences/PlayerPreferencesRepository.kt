@@ -78,7 +78,9 @@ data class PlayerPreferences(
     val autoSwitchEqByDevice: Boolean = true,
     val activeAudioDeviceKey: String = AudioDeviceProfileCodec.KEY_SPEAKER,
     val activeAudioDeviceName: String = AudioDeviceProfileCodec.NAME_SPEAKER,
-    val deviceAudioProfilesJson: String = ""
+    val deviceAudioProfilesJson: String = "",
+    // Dynamic album-artwork visualizer gradient preset
+    val visualizerTheme: String = "ARTWORK_VIVID"
 )
 
 class PlayerPreferencesRepository(private val context: Context) {
@@ -138,6 +140,7 @@ class PlayerPreferencesRepository(private val context: Context) {
         val ACTIVE_AUDIO_DEVICE_KEY = stringPreferencesKey("active_audio_device_key")
         val ACTIVE_AUDIO_DEVICE_NAME = stringPreferencesKey("active_audio_device_name")
         val DEVICE_AUDIO_PROFILES_JSON = stringPreferencesKey("device_audio_profiles_json")
+        val VISUALIZER_THEME = stringPreferencesKey("visualizer_theme")
     }
 
     val preferencesFlow: Flow<PlayerPreferences> = context.beatzDataStore.data.map { prefs ->
@@ -204,7 +207,8 @@ class PlayerPreferencesRepository(private val context: Context) {
             autoSwitchEqByDevice = prefs[Keys.AUTO_SWITCH_EQ_BY_DEVICE] ?: true,
             activeAudioDeviceKey = prefs[Keys.ACTIVE_AUDIO_DEVICE_KEY] ?: AudioDeviceProfileCodec.KEY_SPEAKER,
             activeAudioDeviceName = prefs[Keys.ACTIVE_AUDIO_DEVICE_NAME] ?: AudioDeviceProfileCodec.NAME_SPEAKER,
-            deviceAudioProfilesJson = prefs[Keys.DEVICE_AUDIO_PROFILES_JSON] ?: ""
+            deviceAudioProfilesJson = prefs[Keys.DEVICE_AUDIO_PROFILES_JSON] ?: "",
+            visualizerTheme = prefs[Keys.VISUALIZER_THEME] ?: "ARTWORK_VIVID"
         )
     }
 
@@ -297,6 +301,10 @@ class PlayerPreferencesRepository(private val context: Context) {
 
     suspend fun setVinylArtworkStyle(enabled: Boolean) {
         context.beatzDataStore.edit { it[Keys.VINYL_ARTWORK_STYLE] = enabled }
+    }
+
+    suspend fun setVisualizerTheme(themeName: String) {
+        context.beatzDataStore.edit { it[Keys.VISUALIZER_THEME] = themeName }
     }
 
     suspend fun setVolumeNormalizationEnabled(enabled: Boolean) {

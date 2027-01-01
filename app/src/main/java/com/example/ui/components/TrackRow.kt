@@ -364,6 +364,24 @@ fun TrackRow(
                         )
                     }
                 }
+                if (track.isCueSplit) {
+                    Box(
+                        modifier = Modifier
+                            .background(
+                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.88f),
+                                shape = RoundedCornerShape(6.dp)
+                            )
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                            .testTag("cue_badge_${track.id}")
+                    ) {
+                        Text(
+                            text = "CUE",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            maxLines = 1
+                        )
+                    }
+                }
                 if (hasSyncedLyrics) {
                     Box(
                         modifier = Modifier

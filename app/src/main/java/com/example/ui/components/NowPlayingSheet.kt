@@ -1,6 +1,9 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -124,13 +127,19 @@ import com.example.playback.LiveAudioSpectrum
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import com.example.ui.theme.LocalGlassStyle
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.example.ui.theme.VisualizerColorTheme
+import com.example.ui.theme.VisualizerGradient
 import com.example.ui.theme.glassBorderOnly
 import com.example.ui.theme.glassContainerColor
 import com.example.ui.theme.glassDialogColor
 import com.example.ui.theme.glassDividerColor
 import com.example.ui.theme.glassPanel
 import com.example.ui.theme.rememberArtworkAccentColor
+import com.example.ui.theme.rememberVisualizerGradient
 import com.example.ui.util.LyricQuoteSharer
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.PI
@@ -192,6 +201,8 @@ fun NowPlayingTabContent(
     activeAudioProfileCategory: AudioDeviceCategory = AudioDeviceCategory.SPEAKER,
     activeAudioProfilePreset: String? = null,
     onOpenEqualizer: () -> Unit = {},
+    visualizerTheme: VisualizerColorTheme = VisualizerColorTheme.ARTWORK_VIVID,
+    onCycleVisualizerTheme: () -> Unit = {},
     topContentPadding: Dp = 0.dp
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Player, 1 = Lyrics
@@ -518,19 +529,76 @@ fun NowPlayingTabContent(
                                     onSwipeUpQueue = { showUpNextSheet = true }
                                 )
 
-                                Spacer(modifier = Modifier.height(if (tightLayout) 8.dp else 14.dp))
+                                Spacer(modifier = Modifier.height(if (tightLayout) 6.dp else 10.dp))
 
-                                // Live waveform visualizer
-                                LiveWaveformVisualizer(
-                                    isPlaying = isPlaying,
-                                    playbackSpeed = playbackSpeed,
-                                    modifier = Modifier
-                                        .fillMaxWidth(0.86f)
-                                        .height(if (tightLayout) 24.dp else 32.dp)
-                                        .testTag("now_playing_visualizer")
+                                // Live waveform visualizer — tap to cycle dynamic artwork gradient preset
+                                val visualizerGradient = rememberVisualizerGradient(
+                                    theme = visualizerTheme,
+                                    artworkUri = track.artworkUri,
+                                    fallbackPrimary = MaterialTheme.colorScheme.primary,
+                                    fallbackSecondary = MaterialTheme.colorScheme.tertiary
                                 )
+                                val haptic = LocalHapticFeedback.current
+                                var vizBadgeTrigger by remember { mutableIntStateOf(0) }
+                                var showVizBadge by remember { mutableStateOf(false) }
+                                LaunchedEffect(vizBadgeTrigger) {
+                                    if (vizBadgeTrigger > 0) {
+                                        showVizBadge = true
+                                        delay(1800L)
+                                        showVizBadge = false
+                                    }
+                                }
 
-                                Spacer(modifier = Modifier.height(if (tightLayout) 6.dp else 12.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.90f)
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onCycleVisualizerTheme()
+                                            vizBadgeTrigger++
+                                        }
+                                        .semantics {
+                                            contentDescription = "Visualizer gradient: ${visualizerTheme.displayName}. Tap to switch preset."
+                                        }
+                                        .padding(horizontal = 6.dp, vertical = if (tightLayout) 4.dp else 8.dp)
+                                        .testTag("now_playing_visualizer_tap"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    LiveWaveformVisualizer(
+                                        isPlaying = isPlaying,
+                                        playbackSpeed = playbackSpeed,
+                                        gradient = visualizerGradient,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(if (tightLayout) 24.dp else 32.dp)
+                                            .testTag("now_playing_visualizer")
+                                    )
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        visible = showVizBadge,
+                                        enter = fadeIn(animationSpec = tween(160)),
+                                        exit = fadeOut(animationSpec = tween(320)),
+                                        modifier = Modifier.align(Alignment.Center)
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.92f),
+                                            modifier = Modifier.testTag("now_playing_visualizer_badge")
+                                        ) {
+                                            Text(
+                                                text = visualizerTheme.displayName,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(if (tightLayout) 4.dp else 8.dp))
 
                                 Text(
                                     text = track.displayTitle,
@@ -541,14 +609,34 @@ fun NowPlayingTabContent(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "${track.displayArtist} • ${track.displayAlbum}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "${track.displayArtist} • ${track.displayAlbum}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (track.isCueSplit) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.90f),
+                                            modifier = Modifier.testTag("now_playing_cue_badge")
+                                        ) {
+                                            Text(
+                                                text = "CUE",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     } else {
@@ -1370,6 +1458,7 @@ private fun SwipeableAlbumArtwork(
 private fun LiveWaveformVisualizer(
     isPlaying: Boolean,
     playbackSpeed: Float,
+    gradient: VisualizerGradient,
     modifier: Modifier = Modifier
 ) {
     val barCount = LiveAudioSpectrum.BAND_COUNT
@@ -1468,6 +1557,11 @@ private fun LiveWaveformVisualizer(
         val capHeight = 2.5.dp.toPx()
         val capGap = 2.dp.toPx()
         val bottomY = size.height
+        val barBrush = Brush.verticalGradient(
+            colors = listOf(gradient.top, gradient.mid, gradient.bottom),
+            startY = 0f,
+            endY = size.height
+        )
 
         for (i in 0 until barCount) {
             val energy = displayBars[i].coerceIn(0f, 1f)
@@ -1481,40 +1575,40 @@ private fun LiveWaveformVisualizer(
             val barHeight = (effective * size.height).coerceAtLeast(minBarHeight)
             val barTop = bottomY - barHeight
             val x = i * (barWidth + gap)
-            val color = if (isPlaying && energy > 0.04f) {
-                when {
-                    energy > 0.72f -> secondary
-                    energy > 0.42f -> primary
-                    else -> primary.copy(alpha = 0.52f + 0.42f * energy)
-                }
-            } else if (isPlaying) {
-                primary.copy(alpha = 0.34f)
-            } else {
-                muted.copy(alpha = 0.85f)
-            }
 
-            drawRoundRect(
-                color = color,
-                topLeft = Offset(x, barTop),
-                size = Size(barWidth, barHeight),
-                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
-            )
+            if (isPlaying || energy > 0.04f) {
+                val barAlpha = if (energy > 0.04f) {
+                    (0.58f + 0.42f * energy).coerceIn(0.58f, 1f)
+                } else {
+                    0.42f
+                }
+                drawRoundRect(
+                    brush = barBrush,
+                    alpha = barAlpha,
+                    topLeft = Offset(x, barTop),
+                    size = Size(barWidth, barHeight),
+                    cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+                )
+            } else {
+                drawRoundRect(
+                    color = gradient.mutedRest,
+                    topLeft = Offset(x, barTop),
+                    size = Size(barWidth, barHeight),
+                    cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+                )
+            }
 
             val peak = peakBars[i].coerceIn(0f, 1f)
             if (peak > 0.04f) {
                 val peakHeight = (peak.coerceAtLeast(restShape) * size.height).coerceAtLeast(minBarHeight)
                 val capTop = (bottomY - peakHeight - capGap - capHeight).coerceIn(0f, (barTop - capGap - capHeight).coerceAtLeast(0f))
                 val capAlpha = if (isPlaying) {
-                    (0.45f + 0.55f * peak).coerceIn(0.45f, 1f)
+                    (0.50f + 0.50f * peak).coerceIn(0.50f, 1f)
                 } else {
                     (peak * 0.9f).coerceIn(0f, 0.9f)
                 }
-                val capColor = when {
-                    peak > 0.72f -> secondary.copy(alpha = capAlpha)
-                    else -> primary.copy(alpha = capAlpha)
-                }
                 drawRoundRect(
-                    color = capColor,
+                    color = gradient.peakCap.copy(alpha = capAlpha),
                     topLeft = Offset(x, capTop),
                     size = Size(barWidth, capHeight),
                     cornerRadius = CornerRadius(capHeight / 2f, capHeight / 2f)

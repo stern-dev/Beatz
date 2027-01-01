@@ -1336,11 +1336,19 @@ class BeatzPlaybackService : MediaSessionService() {
         if (!artworkUri.isNullOrBlank()) {
             runCatching { Uri.parse(artworkUri) }.getOrNull()?.let { metaBuilder.setArtworkUri(it) }
         }
-        return MediaItem.Builder()
+        val builder = MediaItem.Builder()
             .setMediaId(id.toString())
-            .setUri(Uri.parse(contentUri))
+            .setUri(Uri.parse(effectiveSourceUri))
             .setMediaMetadata(metaBuilder.build())
-            .build()
+        if (isCueSplit) {
+            val clipBuilder = MediaItem.ClippingConfiguration.Builder()
+                .setStartPositionMs(clipStartMs.coerceAtLeast(0L))
+            if (clipEndMs != null && clipEndMs > clipStartMs) {
+                clipBuilder.setEndPositionMs(clipEndMs)
+            }
+            builder.setClippingConfiguration(clipBuilder.build())
+        }
+        return builder.build()
     }
 
     private fun pushWidgetUpdate() {
