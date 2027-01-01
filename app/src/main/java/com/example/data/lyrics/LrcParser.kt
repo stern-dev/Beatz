@@ -123,6 +123,29 @@ object LrcParser {
             }
         }
     }
+
+    fun formatLrcDocument(
+        drafts: List<LrcSyncLine>,
+        title: String,
+        artist: String,
+        album: String
+    ): String {
+        val body = serializeSyncDrafts(drafts)
+        return buildString {
+            if (title.isNotBlank()) append("[ti:${title.trim()}]\n")
+            if (artist.isNotBlank()) append("[ar:${artist.trim()}]\n")
+            if (album.isNotBlank()) append("[al:${album.trim()}]\n")
+            append("[by:Beatz LRC Sync Studio]\n")
+            if (body.isNotEmpty()) append(body)
+        }
+    }
+
+    fun shiftTimestamps(drafts: List<LrcSyncLine>, deltaMs: Long): List<LrcSyncLine> {
+        return drafts.map { line ->
+            val ts = line.timestampMs
+            if (ts == null) line else line.copy(timestampMs = (ts + deltaMs).coerceAtLeast(0L))
+        }
+    }
 }
 
 data class LrcSyncLine(

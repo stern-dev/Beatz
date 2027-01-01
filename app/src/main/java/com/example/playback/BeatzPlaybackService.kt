@@ -43,6 +43,7 @@ import com.example.BeatzApplication
 import com.example.MainActivity
 import com.example.R
 import com.example.data.local.AudioDeviceProfileCodec
+import com.example.data.local.CrossfeedMode
 import com.example.data.local.HeadsetAction
 import com.example.data.local.NotificationCustomAction
 import com.example.data.local.TrackEntity
@@ -107,6 +108,12 @@ class BeatzPlaybackService : MediaSessionService() {
         const val EXTRA_AUDIO_BALANCE = "audio_balance"
         const val EXTRA_MONO_AUDIO = "mono_audio"
 
+        const val ACTION_SET_REPLAY_GAIN = "com.example.beatz.SET_REPLAY_GAIN"
+        const val EXTRA_REPLAY_GAIN_DB = "replay_gain_db"
+
+        const val ACTION_SET_CROSSFEED = "com.example.beatz.SET_CROSSFEED"
+        const val EXTRA_CROSSFEED_MODE = "crossfeed_mode"
+
         const val ACTION_SET_DEVICE_AUTO_SWITCH = "com.example.beatz.SET_DEVICE_AUTO_SWITCH"
         const val EXTRA_AUTO_SWITCH_EQ = "auto_switch_eq"
 
@@ -169,6 +176,8 @@ class BeatzPlaybackService : MediaSessionService() {
     private var lastPreampDb = 0f
     private var lastAudioBalance = 0f
     private var lastMonoEnabled = false
+    private var lastReplayGainDb = 0f
+    private var lastCrossfeedMode = CrossfeedMode.OFF
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val hydrationMutex = Mutex()
@@ -412,6 +421,10 @@ class BeatzPlaybackService : MediaSessionService() {
             balance = lastAudioBalance,
             mono = lastMonoEnabled
         )
+        @Suppress("OPT_IN_USAGE")
+        deck.balanceProcessor.configureReplayGain(lastReplayGainDb)
+        @Suppress("OPT_IN_USAGE")
+        deck.balanceProcessor.configureCrossfeed(lastCrossfeedMode)
     }
 
     private fun applyEqToBothDecks(
@@ -459,6 +472,30 @@ class BeatzPlaybackService : MediaSessionService() {
         if (::deckB.isInitialized) {
             @Suppress("OPT_IN_USAGE")
             deckB.balanceProcessor.configureEffects(lastPreampDb, lastAudioBalance, lastMonoEnabled)
+        }
+    }
+
+    private fun applyReplayGainToBothDecks(gainDb: Float) {
+        lastReplayGainDb = gainDb.coerceIn(-18f, 12f)
+        if (::deckA.isInitialized) {
+            @Suppress("OPT_IN_USAGE")
+            deckA.balanceProcessor.configureReplayGain(lastReplayGainDb)
+        }
+        if (::deckB.isInitialized) {
+            @Suppress("OPT_IN_USAGE")
+            deckB.balanceProcessor.configureReplayGain(lastReplayGainDb)
+        }
+    }
+
+    private fun applyCrossfeedToBothDecks(mode: CrossfeedMode) {
+        lastCrossfeedMode = mode
+        if (::deckA.isInitialized) {
+            @Suppress("OPT_IN_USAGE")
+            deckA.balanceProcessor.configureCrossfeed(mode)
+        }
+        if (::deckB.isInitialized) {
+            @Suppress("OPT_IN_USAGE")
+            deckB.balanceProcessor.configureCrossfeed(mode)
         }
     }
 
@@ -526,6 +563,8 @@ class BeatzPlaybackService : MediaSessionService() {
                     .add(SessionCommand(ACTION_SET_STOP_AFTER_TRACK, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_CANCEL_CROSSFADE, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_SET_AUDIO_PRECISION, Bundle.EMPTY))
+                    .add(SessionCommand(ACTION_SET_REPLAY_GAIN, Bundle.EMPTY))
+                    .add(SessionCommand(ACTION_SET_CROSSFEED, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_SET_DEVICE_AUTO_SWITCH, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_PLAY_WITH_FADE, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_PAUSE_WITH_FADE, Bundle.EMPTY))
@@ -652,6 +691,16 @@ class BeatzPlaybackService : MediaSessionService() {
                         applyAudioPrecisionToBothDecks(preampDb, balance, mono)
                         return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                     }
+                    ACTION_SET_REPLAY_GAIN -> {
+                        val gainDb = args.getFloat(EXTRA_REPLAY_GAIN_DB, 0f)
+                        applyReplayGainToBothDecks(gainDb)
+                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                    }
+                    ACTION_SET_CROSSFEED -> {
+                        val mode = CrossfeedMode.fromName(args.getString(EXTRA_CROSSFEED_MODE))
+                        applyCrossfeedToBothDecks(mode)
+                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                    }
                     ACTION_SET_DEVICE_AUTO_SWITCH -> {
                         autoSwitchEqByDevice = args.getBoolean(EXTRA_AUTO_SWITCH_EQ, true)
                         if (autoSwitchEqByDevice) {
@@ -774,6 +823,7 @@ class BeatzPlaybackService : MediaSessionService() {
         val activeQueue = appContainer.repository.getQueueById(prefs.activeQueueId)
         currentQueueName = activeQueue?.name ?: ""
         applyNormalizationToBothDecks(prefs.volumeNormalizationEnabled)
+        applyCrossfeedToBothDecks(CrossfeedMode.fromName(prefs.crossfeedMode))
         if (prefs.autoSwitchEqByDevice) {
             applyActiveDeviceProfile(notifyToast = false)
         } else {

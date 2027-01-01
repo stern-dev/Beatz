@@ -49,7 +49,11 @@ data class TrackEntity(
     val clipStartMs: Long = 0L,
     val clipEndMs: Long? = null,
     val sourceUri: String? = null,
-    val cueSheetUri: String? = null
+    val cueSheetUri: String? = null,
+    val replayGainTrackDb: Float? = null,
+    val replayGainAlbumDb: Float? = null,
+    val replayGainPeak: Float? = null,
+    val loudnessAnalyzedAt: Long? = null
 ) {
     val effectiveSourceUri: String
         get() = sourceUri?.takeIf { it.isNotBlank() } ?: contentUri
@@ -430,4 +434,33 @@ enum class WidgetExtraAction(val label: String) {
             entries.firstOrNull { it.name == name } ?: FAVORITE
     }
 }
+
+enum class ReplayGainMode(val label: String) {
+    OFF("Off"),
+    TRACK("Track"),
+    ALBUM("Album");
+
+    companion object {
+        fun fromName(name: String?): ReplayGainMode =
+            entries.firstOrNull { it.name == name } ?: OFF
+    }
+}
+
+enum class CrossfeedMode(
+    val label: String,
+    val subtitle: String,
+    val cutoffHz: Float,
+    val feedDb: Float
+) {
+    OFF("Off", "Pure stereo separation", 0f, 0f),
+    SUBTLE("Subtle", "Gentle fatigue relief (700 Hz / 4.5 dB)", 700f, 4.5f),
+    NATURAL("Natural", "Classic BS2B speaker staging (700 Hz / 6 dB)", 700f, 6.0f),
+    WIDE("Wide", "Deep acoustic blend (650 Hz / 9.5 dB)", 650f, 9.5f);
+
+    companion object {
+        fun fromName(name: String?): CrossfeedMode =
+            entries.firstOrNull { it.name == name } ?: OFF
+    }
+}
+
 

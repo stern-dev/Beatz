@@ -244,6 +244,10 @@ object BeatzBackupManager {
             put("widgetExtraAction", prefs.widgetExtraAction)
             put("widgetShowQueueName", prefs.widgetShowQueueName)
             put("visualizerTheme", prefs.visualizerTheme)
+            put("replayGainMode", prefs.replayGainMode)
+            put("replayGainPreampDb", prefs.replayGainPreampDb.toDouble())
+            put("replayGainPreventClipping", prefs.replayGainPreventClipping)
+            put("crossfeedMode", prefs.crossfeedMode)
         }
         root.put("preferences", prefsObj)
         return root.toString(2)

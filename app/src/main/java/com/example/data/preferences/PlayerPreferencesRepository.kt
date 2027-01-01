@@ -80,7 +80,12 @@ data class PlayerPreferences(
     val activeAudioDeviceName: String = AudioDeviceProfileCodec.NAME_SPEAKER,
     val deviceAudioProfilesJson: String = "",
     // Dynamic album-artwork visualizer gradient preset
-    val visualizerTheme: String = "ARTWORK_VIVID"
+    val visualizerTheme: String = "ARTWORK_VIVID",
+    // Audiophile DSP: ReplayGain loudness normalization & Bauer BS2B headphone crossfeed
+    val replayGainMode: String = "OFF",
+    val replayGainPreampDb: Float = 0f,
+    val replayGainPreventClipping: Boolean = true,
+    val crossfeedMode: String = "OFF"
 )
 
 class PlayerPreferencesRepository(private val context: Context) {
@@ -141,6 +146,10 @@ class PlayerPreferencesRepository(private val context: Context) {
         val ACTIVE_AUDIO_DEVICE_NAME = stringPreferencesKey("active_audio_device_name")
         val DEVICE_AUDIO_PROFILES_JSON = stringPreferencesKey("device_audio_profiles_json")
         val VISUALIZER_THEME = stringPreferencesKey("visualizer_theme")
+        val REPLAY_GAIN_MODE = stringPreferencesKey("replay_gain_mode")
+        val REPLAY_GAIN_PREAMP_DB = floatPreferencesKey("replay_gain_preamp_db")
+        val REPLAY_GAIN_PREVENT_CLIPPING = booleanPreferencesKey("replay_gain_prevent_clipping")
+        val CROSSFEED_MODE = stringPreferencesKey("crossfeed_mode")
     }
 
     val preferencesFlow: Flow<PlayerPreferences> = context.beatzDataStore.data.map { prefs ->
@@ -208,7 +217,11 @@ class PlayerPreferencesRepository(private val context: Context) {
             activeAudioDeviceKey = prefs[Keys.ACTIVE_AUDIO_DEVICE_KEY] ?: AudioDeviceProfileCodec.KEY_SPEAKER,
             activeAudioDeviceName = prefs[Keys.ACTIVE_AUDIO_DEVICE_NAME] ?: AudioDeviceProfileCodec.NAME_SPEAKER,
             deviceAudioProfilesJson = prefs[Keys.DEVICE_AUDIO_PROFILES_JSON] ?: "",
-            visualizerTheme = prefs[Keys.VISUALIZER_THEME] ?: "ARTWORK_VIVID"
+            visualizerTheme = prefs[Keys.VISUALIZER_THEME] ?: "ARTWORK_VIVID",
+            replayGainMode = prefs[Keys.REPLAY_GAIN_MODE] ?: "OFF",
+            replayGainPreampDb = (prefs[Keys.REPLAY_GAIN_PREAMP_DB] ?: 0f).coerceIn(-6f, 6f),
+            replayGainPreventClipping = prefs[Keys.REPLAY_GAIN_PREVENT_CLIPPING] ?: true,
+            crossfeedMode = prefs[Keys.CROSSFEED_MODE] ?: "OFF"
         )
     }
 
@@ -305,6 +318,18 @@ class PlayerPreferencesRepository(private val context: Context) {
 
     suspend fun setVisualizerTheme(themeName: String) {
         context.beatzDataStore.edit { it[Keys.VISUALIZER_THEME] = themeName }
+    }
+
+    suspend fun setReplayGainSettings(mode: String, preampDb: Float, preventClipping: Boolean) {
+        context.beatzDataStore.edit {
+            it[Keys.REPLAY_GAIN_MODE] = mode
+            it[Keys.REPLAY_GAIN_PREAMP_DB] = preampDb.coerceIn(-6f, 6f)
+            it[Keys.REPLAY_GAIN_PREVENT_CLIPPING] = preventClipping
+        }
+    }
+
+    suspend fun setCrossfeedMode(mode: String) {
+        context.beatzDataStore.edit { it[Keys.CROSSFEED_MODE] = mode }
     }
 
     suspend fun setVolumeNormalizationEnabled(enabled: Boolean) {

@@ -31,16 +31,19 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Widgets
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,11 +55,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.local.CrossfeedMode
 import com.example.data.local.HeadsetAction
 import com.example.data.local.NotificationCustomAction
 import com.example.data.local.PlayerQuickAction
 import com.example.data.local.RememberPositionMode
+import com.example.data.local.ReplayGainMode
 import com.example.data.local.WidgetExtraAction
+import com.example.data.power.ReplayGainScanState
 import com.example.data.preferences.PlayerPreferences
 import com.example.ui.BeatzTab
 import com.example.ui.theme.glassBorderOnly
@@ -92,9 +98,136 @@ fun SettingsPowerSections(
     onSetSmartResumeRewindSec: (Int) -> Unit = {},
     onSetSmartResumeMinPauseSec: (Int) -> Unit = {},
     onSetAutoResumeOnLaunch: (Boolean) -> Unit = {},
-    onSetKeepPlayingOnQueueSwitch: (Boolean) -> Unit = {}
+    onSetKeepPlayingOnQueueSwitch: (Boolean) -> Unit = {},
+    replayGainScanState: ReplayGainScanState = ReplayGainScanState(),
+    scannedReplayGainCount: Int = 0,
+    totalLibraryTrackCount: Int = 0,
+    onSetReplayGainMode: (ReplayGainMode) -> Unit = {},
+    onSetCrossfeedMode: (CrossfeedMode) -> Unit = {},
+    onStartReplayGainScan: (onlyMissing: Boolean) -> Unit = {},
+    onCancelReplayGainScan: () -> Unit = {},
+    onClearReplayGainData: () -> Unit = {}
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // 0. Audiophile DSP: ReplayGain Loudness Scanner & Bauer BS2B Crossfeed
+        CollapsibleSettingsCategory(
+            title = "Audiophile DSP & ReplayGain",
+            subtitle = "$scannedReplayGainCount/$totalLibraryTrackCount tracks measured • Crossfeed ${CrossfeedMode.fromName(prefs.crossfeedMode).label}",
+            icon = Icons.Default.Tune,
+            testTag = "settings_cat_dsp"
+        ) {
+            PowerCard {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("ReplayGain Mode", style = MaterialTheme.typography.titleSmall)
+                    val rgMode = ReplayGainMode.fromName(prefs.replayGainMode)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        ReplayGainMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = rgMode == mode,
+                                onClick = { onSetReplayGainMode(mode) },
+                                label = { Text(mode.label) },
+                                modifier = Modifier.testTag("settings_rg_mode_${mode.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = glassDividerColor())
+
+                    Text("Headphone Crossfeed (BS2B)", style = MaterialTheme.typography.titleSmall)
+                    val cfMode = CrossfeedMode.fromName(prefs.crossfeedMode)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        CrossfeedMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = cfMode == mode,
+                                onClick = { onSetCrossfeedMode(mode) },
+                                label = { Text(mode.label) },
+                                modifier = Modifier.testTag("settings_cf_mode_${mode.name.lowercase()}")
+                            )
+                        }
+                    }
+                    Text(
+                        text = cfMode.subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    HorizontalDivider(color = glassDividerColor())
+
+                    Text("Library Loudness Scanner", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = "Reads embedded ReplayGain tags first, then runs offline BS.1770 loudness analysis.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    if (replayGainScanState.isScanning) {
+                        val frac = if (replayGainScanState.totalCount > 0) {
+                            (replayGainScanState.scannedCount.toFloat() / replayGainScanState.totalCount.toFloat()).coerceIn(0f, 1f)
+                        } else 0f
+                        LinearProgressIndicator(
+                            progress = { frac },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_rg_scan_progress")
+                        )
+                        Text(
+                            text = "${replayGainScanState.scannedCount}/${replayGainScanState.totalCount} • ${replayGainScanState.currentTitle}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        OutlinedButton(
+                            onClick = onCancelReplayGainScan,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_rg_scan_cancel")
+                        ) {
+                            Text("Cancel Scan")
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = { onStartReplayGainScan(true) },
+                                enabled = totalLibraryTrackCount > 0,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_rg_scan_missing")
+                            ) {
+                                Text("Scan Missing")
+                            }
+                            OutlinedButton(
+                                onClick = { onStartReplayGainScan(false) },
+                                enabled = totalLibraryTrackCount > 0,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_rg_scan_all")
+                            ) {
+                                Text("Rescan All")
+                            }
+                        }
+                        if (scannedReplayGainCount > 0) {
+                            TextButton(
+                                onClick = onClearReplayGainData,
+                                modifier = Modifier.testTag("settings_rg_clear_button")
+                            ) {
+                                Text("Clear Measured Loudness ($scannedReplayGainCount)")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // 1. Playback Precision & Headset Multi-Click
         CollapsibleSettingsCategory(
             title = "Playback & Headset",

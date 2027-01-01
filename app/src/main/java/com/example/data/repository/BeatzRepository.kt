@@ -711,4 +711,27 @@ class BeatzRepository(private val dao: BeatzDao) {
 
         return "Restored $restoredTracks track profiles, ${payload.playlists.size} playlists & ${payload.lyrics.size} lyrics"
     }
+
+    suspend fun getAllTracksOnce(): List<TrackEntity> = dao.getAllTracksOnce()
+
+    suspend fun updateTrackReplayGain(
+        trackId: Long,
+        trackGainDb: Float?,
+        albumGainDb: Float?,
+        peak: Float?,
+        analyzedAt: Long?
+    ) {
+        dao.updateTrackReplayGain(trackId, trackGainDb, albumGainDb, peak, analyzedAt)
+    }
+
+    suspend fun updateTracksAlbumReplayGain(trackIds: List<Long>, albumGainDb: Float?) {
+        if (trackIds.isNotEmpty()) {
+            dao.updateTracksAlbumReplayGain(trackIds, albumGainDb)
+        }
+    }
+
+    suspend fun clearAllReplayGain() {
+        dao.clearAllReplayGain()
+    }
 }
+

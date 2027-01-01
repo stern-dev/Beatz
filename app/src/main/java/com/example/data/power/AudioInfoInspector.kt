@@ -26,7 +26,11 @@ data class AudioTechnicalInfo(
 
 object AudioInfoInspector {
 
-    suspend fun inspect(context: Context, track: TrackEntity): AudioTechnicalInfo =
+    suspend fun inspect(
+        context: Context,
+        track: TrackEntity,
+        includeEmbeddedCover: Boolean = true
+    ): AudioTechnicalInfo =
         withContext(Dispatchers.IO) {
             val uri = Uri.parse(track.effectiveSourceUri)
             var mime = ""
@@ -49,21 +53,28 @@ object AudioInfoInspector {
                 }
             }
 
-            // MetadataRetriever for bitrate, MIME & bounds-only embedded cover check
+            // MetadataRetriever for bitrate, MIME & optional bounds-only embedded cover check
             val retriever = MediaMetadataRetriever()
             try {
                 retriever.setDataSource(context, uri)
                 mime = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE).orEmpty()
                 bitrateBps = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)
                     ?.toLongOrNull() ?: 0L
-                val artBytes = runCatching { retriever.embeddedPicture }.getOrNull()
-                if (artBytes != null && artBytes.isNotEmpty()) {
-                    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeByteArray(artBytes, 0, artBytes.size, opts)
-                    embeddedCoverLabel = if (opts.outWidth > 0 && opts.outHeight > 0) {
-                        "Embedded (${opts.outWidth}×${opts.outHeight}, ${formatBytes(artBytes.size.toLong())})"
-                    } else {
-                        "Embedded (${formatBytes(artBytes.size.toLong())})"
+                val canProbeEmbedded = includeEmbeddedCover &&
+                    !track.isDemo &&
+                    supportsEmbeddedPicture(mime, track.fileName)
+                if (canProbeEmbedded) {
+                    val artBytes = runCatching { retriever.embeddedPicture }.getOrNull()
+                    if (artBytes != null && artBytes.isNotEmpty()) {
+                        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(artBytes, 0, artBytes.size, opts)
+                        embeddedCoverLabel = if (opts.outWidth > 0 && opts.outHeight > 0) {
+                            "Embedded (${opts.outWidth}×${opts.outHeight}, ${formatBytes(artBytes.size.toLong())})"
+                        } else {
+                            "Embedded (${formatBytes(artBytes.size.toLong())})"
+                        }
+                    } else if (!track.artworkUri.isNullOrBlank()) {
+                        embeddedCoverLabel = "External / Custom cover"
                     }
                 } else if (!track.artworkUri.isNullOrBlank()) {
                     embeddedCoverLabel = "External / Custom cover"
@@ -170,6 +181,28 @@ object AudioInfoInspector {
         val hundredths = (safe % 1000L) / 10L
         return String.format(Locale.US, "%02d:%02d.%02d", mins, secs, hundredths)
     }
+
+    internal fun supportsEmbeddedPicture(mime: String, fileName: String): Boolean {
+        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.US)
+        val normalizedMime = mime.lowercase(Locale.US)
+        if (ext in UNSUPPORTED_ART_EXTENSIONS) return false
+        if (
+            normalizedMime.contains("wav") ||
+            normalizedMime.contains("raw") ||
+            normalizedMime.contains("pcm") ||
+            normalizedMime.contains("midi") ||
+            normalizedMime.contains("amr") ||
+            normalizedMime.contains("3gpp") ||
+            normalizedMime.contains("aiff")
+        ) {
+            return false
+        }
+        return true
+    }
+
+    private val UNSUPPORTED_ART_EXTENSIONS = setOf(
+        "wav", "wave", "pcm", "raw", "mid", "midi", "amr", "awb", "aiff", "aif", "au", "snd"
+    )
 
     private fun formatBytes(bytes: Long): String = when {
         bytes < 0L -> "Unknown"

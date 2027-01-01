@@ -143,7 +143,10 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import com.example.ui.components.QuickQueueSwitcherSheet
 import com.example.ui.components.UnifiedSearchOverlay
+import com.example.data.local.CrossfeedMode
+import com.example.data.local.ReplayGainMode
 import com.example.ui.screens.EqualizerProfilesScreen
+import com.example.ui.screens.LyricsSyncStudioScreen
 import com.example.ui.screens.SettingsPowerSections
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.WrapScreen
@@ -169,6 +172,7 @@ fun BeatzApp(viewModel: BeatzViewModel) {
     val playHistory by viewModel.playHistory.collectAsStateWithLifecycle()
     val smartPlaylists by viewModel.smartPlaylists.collectAsStateWithLifecycle()
     val queueSnapshots by viewModel.queueSnapshots.collectAsStateWithLifecycle()
+    val replayGainScanState by viewModel.replayGainScanState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -179,6 +183,9 @@ fun BeatzApp(viewModel: BeatzViewModel) {
     var showEqProfiles by remember { mutableStateOf(false) }
     var showSleepDialog by remember { mutableStateOf(false) }
     var showEditLyrics by remember { mutableStateOf(false) }
+    var showLyricsSyncStudio by remember { mutableStateOf(false) }
+    var studioSeedRawLrc by remember { mutableStateOf<String?>(null) }
+    var pendingLrcExportContent by remember { mutableStateOf<String?>(null) }
     var showBookmarksDialog by remember { mutableStateOf(false) }
     var showImportMenu by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
@@ -266,6 +273,25 @@ fun BeatzApp(viewModel: BeatzViewModel) {
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) viewModel.importDeviceProfilesBackup(context, uri)
+    }
+
+    val lrcExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        val content = pendingLrcExportContent
+        pendingLrcExportContent = null
+        if (uri != null && content != null) {
+            scope.launch {
+                val ok = runCatching {
+                    context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
+                        it.write(content)
+                    } ?: error("Cannot write .lrc file")
+                }.isSuccess
+                snackbarHostState.showSnackbar(
+                    if (ok) "Exported .lrc sidecar file" else "Could not export .lrc file"
+                )
+            }
+        }
     }
 
     var showAudioPermRationale by remember { mutableStateOf(false) }
@@ -553,7 +579,12 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                                             state.preferences.visualizerTheme
                                         ),
                                         onCycleVisualizerTheme = viewModel::cycleVisualizerTheme,
-                                        topContentPadding = nowPlayingTopPad
+                                        topContentPadding = nowPlayingTopPad,
+                                        replayGainMode = ReplayGainMode.fromName(state.preferences.replayGainMode),
+                                        replayGainPreampDb = state.preferences.replayGainPreampDb,
+                                        replayGainPreventClipping = state.preferences.replayGainPreventClipping,
+                                        crossfeedMode = CrossfeedMode.fromName(state.preferences.crossfeedMode),
+                                        eqEnabled = state.preferences.eqEnabled
                                     )
                                 } else {
                                     NowPlayingEmptyState(
@@ -865,54 +896,68 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                             )
                         }
 
-                        Box {
+                        val isOnNowPlayingTab = state.activeTab == BeatzTab.NOW_PLAYING
+                        if (!isOnNowPlayingTab) {
+                            Box {
+                                IconButton(
+                                    onClick = { showImportMenu = true },
+                                    modifier = Modifier.testTag("topbar_import_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = "Import music",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showImportMenu,
+                                    onDismissRequest = { showImportMenu = false },
+                                    containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    shape = RoundedCornerShape(16.dp)
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Scan Device Music") },
+                                        leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
+                                        onClick = {
+                                            showImportMenu = false
+                                            startScanDeviceMusic()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Pick Subfolder (+ .lrc)") },
+                                        leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null) },
+                                        onClick = {
+                                            showImportMenu = false
+                                            launchFolderPicker()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Add Audio Files") },
+                                        leadingIcon = { Icon(Icons.Default.AudioFile, contentDescription = null) },
+                                        onClick = {
+                                            showImportMenu = false
+                                            launchFilePicker()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Load Demo Tracks") },
+                                        leadingIcon = { Icon(Icons.Default.MusicNote, contentDescription = null) },
+                                        onClick = {
+                                            showImportMenu = false
+                                            viewModel.loadDemoTracks()
+                                        }
+                                    )
+                                }
+                            }
+                        } else {
                             IconButton(
-                                onClick = { showImportMenu = true },
-                                modifier = Modifier.testTag("topbar_import_button")
+                                onClick = { showSettings = true },
+                                modifier = Modifier.testTag("topbar_settings_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Add,
-                                    contentDescription = "Import music",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = showImportMenu,
-                                onDismissRequest = { showImportMenu = false },
-                                containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainerHigh),
-                                shape = RoundedCornerShape(16.dp)
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Scan Device Music") },
-                                    leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
-                                    onClick = {
-                                        showImportMenu = false
-                                        startScanDeviceMusic()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Pick Subfolder (+ .lrc)") },
-                                    leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null) },
-                                    onClick = {
-                                        showImportMenu = false
-                                        launchFolderPicker()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Add Audio Files") },
-                                    leadingIcon = { Icon(Icons.Default.AudioFile, contentDescription = null) },
-                                    onClick = {
-                                        showImportMenu = false
-                                        launchFilePicker()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Load Demo Tracks") },
-                                    leadingIcon = { Icon(Icons.Default.MusicNote, contentDescription = null) },
-                                    onClick = {
-                                        showImportMenu = false
-                                        viewModel.loadDemoTracks()
-                                    }
+                                    imageVector = Icons.Default.Settings,
+                                    contentDescription = "Settings",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -938,9 +983,15 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                                 containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainerHigh),
                                 shape = RoundedCornerShape(16.dp)
                             ) {
+                                Text(
+                                    text = "AUDIO",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(start = 16.dp, top = 6.dp, bottom = 2.dp)
+                                )
                                 DropdownMenuItem(
                                     text = {
-                                        Text(if (state.preferences.eqEnabled) "Equalizer (On)" else "Equalizer")
+                                        Text(if (state.preferences.eqEnabled) "Equalizer & DSP (On)" else "Equalizer & DSP")
                                     },
                                     leadingIcon = {
                                         Icon(
@@ -974,15 +1025,50 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                                     },
                                     modifier = Modifier.testTag("topbar_sleep_button")
                                 )
-                                DropdownMenuItem(
-                                    text = { Text("Settings") },
-                                    leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                                    onClick = {
-                                        showTopMoreMenu = false
-                                        showSettings = true
-                                    },
-                                    modifier = Modifier.testTag("topbar_settings_button")
-                                )
+                                if (isOnNowPlayingTab) {
+                                    HorizontalDivider(color = glassDividerColor())
+                                    Text(
+                                        text = "LIBRARY",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 2.dp)
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Scan Device Music") },
+                                        leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
+                                        onClick = {
+                                            showTopMoreMenu = false
+                                            startScanDeviceMusic()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Pick Subfolder (+ .lrc)") },
+                                        leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null) },
+                                        onClick = {
+                                            showTopMoreMenu = false
+                                            launchFolderPicker()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Add Audio Files") },
+                                        leadingIcon = { Icon(Icons.Default.AudioFile, contentDescription = null) },
+                                        onClick = {
+                                            showTopMoreMenu = false
+                                            launchFilePicker()
+                                        }
+                                    )
+                                } else {
+                                    HorizontalDivider(color = glassDividerColor())
+                                    DropdownMenuItem(
+                                        text = { Text("Settings") },
+                                        leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                                        onClick = {
+                                            showTopMoreMenu = false
+                                            showSettings = true
+                                        },
+                                        modifier = Modifier.testTag("topbar_settings_button")
+                                    )
+                                }
                             }
                         }
                     }
@@ -1253,7 +1339,21 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                     onSetSmartResumeRewindSec = viewModel::setSmartResumeRewindSec,
                     onSetSmartResumeMinPauseSec = viewModel::setSmartResumeMinPauseSec,
                     onSetAutoResumeOnLaunch = viewModel::setAutoResumeOnLaunch,
-                    onSetKeepPlayingOnQueueSwitch = viewModel::setKeepPlayingOnQueueSwitch
+                    onSetKeepPlayingOnQueueSwitch = viewModel::setKeepPlayingOnQueueSwitch,
+                    replayGainScanState = replayGainScanState,
+                    scannedReplayGainCount = state.allTracks.count { it.replayGainTrackDb != null },
+                    totalLibraryTrackCount = state.allTracks.size,
+                    onSetReplayGainMode = { mode ->
+                        viewModel.setReplayGainSettings(
+                            mode = mode,
+                            preampDb = state.preferences.replayGainPreampDb,
+                            preventClipping = state.preferences.replayGainPreventClipping
+                        )
+                    },
+                    onSetCrossfeedMode = viewModel::setCrossfeedMode,
+                    onStartReplayGainScan = { onlyMissing -> viewModel.startReplayGainScan(context, onlyMissing) },
+                    onCancelReplayGainScan = viewModel::cancelReplayGainScan,
+                    onClearReplayGainData = viewModel::clearReplayGainData
                 )
             }
         )
@@ -1345,7 +1445,15 @@ fun BeatzApp(viewModel: BeatzViewModel) {
             onUpdateDeviceProfile = viewModel::updateDeviceAudioProfile,
             onResetDeviceProfile = viewModel::resetDeviceAudioProfile,
             onDeleteDeviceProfile = viewModel::deleteDeviceAudioProfile,
-            initialDeviceKey = eqDialogInitialDeviceKey
+            initialDeviceKey = eqDialogInitialDeviceKey,
+            currentTrack = state.currentTrack,
+            replayGainMode = ReplayGainMode.fromName(state.preferences.replayGainMode),
+            replayGainPreampDb = state.preferences.replayGainPreampDb,
+            replayGainPreventClipping = state.preferences.replayGainPreventClipping,
+            crossfeedMode = CrossfeedMode.fromName(state.preferences.crossfeedMode),
+            onReplayGainChange = viewModel::setReplayGainSettings,
+            onCrossfeedChange = viewModel::setCrossfeedMode,
+            onScanCurrentTrackLoudness = { track -> viewModel.scanSingleTrackLoudness(context, track) }
         )
     }
 
@@ -1408,7 +1516,41 @@ fun BeatzApp(viewModel: BeatzViewModel) {
             onDismiss = { showEditLyrics = false },
             isPlaying = state.playback.isPlaying,
             onTogglePlay = viewModel::togglePlayPause,
-            onSeek = viewModel::seekTo
+            onSeek = viewModel::seekTo,
+            onOpenFullStudio = { currentRaw ->
+                studioSeedRawLrc = currentRaw
+                showEditLyrics = false
+                showLyricsSyncStudio = true
+            }
+        )
+    }
+
+    if (showLyricsSyncStudio && state.currentTrack != null) {
+        val track = state.currentTrack!!
+        LyricsSyncStudioScreen(
+            track = track,
+            initialRawLrc = studioSeedRawLrc ?: state.currentTrackRawLrc,
+            currentPositionMs = state.effectivePositionMs,
+            durationMs = state.effectiveDurationMs,
+            isPlaying = state.playback.isPlaying,
+            playbackSpeed = state.preferences.playbackSpeed,
+            onTogglePlay = viewModel::togglePlayPause,
+            onSeek = viewModel::seekTo,
+            onSetSpeed = viewModel::setPlaybackSpeed,
+            onSaveLrc = { raw ->
+                viewModel.saveLyrics(track.id, raw)
+                showLyricsSyncStudio = false
+                studioSeedRawLrc = null
+            },
+            onExportLrc = { content ->
+                pendingLrcExportContent = content
+                val safeName = track.displayTitle.replace(Regex("""[\\/:*?"<>|]"""), "_").ifBlank { "lyrics" }
+                lrcExportLauncher.launch("$safeName.lrc")
+            },
+            onDismiss = {
+                showLyricsSyncStudio = false
+                studioSeedRawLrc = null
+            }
         )
     }
 

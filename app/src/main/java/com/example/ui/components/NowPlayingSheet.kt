@@ -1,11 +1,17 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -13,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -98,6 +105,7 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -117,13 +125,19 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.AudioDeviceCategory
+import com.example.data.local.CrossfeedMode
 import com.example.data.local.PlayerQuickAction
 import com.example.data.local.RepeatModeOption
+import com.example.data.local.ReplayGainMode
 import com.example.data.local.TrackBookmarkEntity
 import com.example.data.local.TrackEntity
 import com.example.data.lyrics.LrcParser
 import com.example.data.lyrics.LyricLine
+import com.example.data.power.AudioInfoInspector
+import com.example.data.power.AudioTechnicalInfo
+import com.example.data.power.ReplayGainScanner
 import com.example.playback.LiveAudioSpectrum
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import com.example.ui.theme.LocalGlassStyle
@@ -203,14 +217,41 @@ fun NowPlayingTabContent(
     onOpenEqualizer: () -> Unit = {},
     visualizerTheme: VisualizerColorTheme = VisualizerColorTheme.ARTWORK_VIVID,
     onCycleVisualizerTheme: () -> Unit = {},
-    topContentPadding: Dp = 0.dp
+    topContentPadding: Dp = 0.dp,
+    replayGainMode: ReplayGainMode = ReplayGainMode.OFF,
+    replayGainPreampDb: Float = 0f,
+    replayGainPreventClipping: Boolean = true,
+    crossfeedMode: CrossfeedMode = CrossfeedMode.OFF,
+    eqEnabled: Boolean = false
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Player, 1 = Lyrics
     var showUpNextSheet by remember { mutableStateOf(false) }
     var headerMenuExpanded by remember { mutableStateOf(false) }
     var shareQuoteText by remember { mutableStateOf<String?>(null) }
+    var showRemainingTime by remember { mutableStateOf(false) }
+    val audioInfoCache = remember { mutableMapOf<Long, AudioTechnicalInfo>() }
+    var activeAudioInfo by remember(track.id) { mutableStateOf(audioInfoCache[track.id]) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(track.id) {
+        val cached = audioInfoCache[track.id]
+        if (cached != null) {
+            activeAudioInfo = cached
+        } else {
+            val info = runCatching {
+                AudioInfoInspector.inspect(
+                    context = context.applicationContext,
+                    track = track,
+                    includeEmbeddedCover = false
+                )
+            }.getOrNull()
+            if (info != null) {
+                audioInfoCache[track.id] = info
+                activeAudioInfo = info
+            }
+        }
+    }
 
     val hostView = LocalView.current
     DisposableEffect(selectedTab) {
@@ -347,127 +388,22 @@ fun NowPlayingTabContent(
                     }
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onToggleFavorite,
-                        modifier = Modifier.testTag("now_playing_favorite_button")
-                    ) {
-                        Icon(
-                            imageVector = if (track.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                            contentDescription = if (track.isFavorite) "Remove favorite" else "Add to favorites",
-                            tint = if (track.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Box {
-                        IconButton(
-                            onClick = { headerMenuExpanded = true },
-                            modifier = Modifier.testTag("now_playing_more_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.MoreVert,
-                                contentDescription = "More track actions",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = headerMenuExpanded,
-                            onDismissRequest = { headerMenuExpanded = false },
-                            containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainerHigh),
-                            shape = RoundedCornerShape(16.dp)
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Edit Track Info") },
-                                leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
-                                onClick = {
-                                    headerMenuExpanded = false
-                                    onOpenEditInfo()
-                                },
-                                modifier = Modifier.testTag("now_playing_edit_info_button")
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Jump to Album") },
-                                leadingIcon = { Icon(Icons.Default.Album, contentDescription = null) },
-                                onClick = {
-                                    headerMenuExpanded = false
-                                    onJumpToAlbum(track.displayAlbum)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Jump to Artist") },
-                                leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
-                                onClick = {
-                                    headerMenuExpanded = false
-                                    onJumpToArtist(track.displayArtist)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Jump to Folder") },
-                                leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null) },
-                                onClick = {
-                                    headerMenuExpanded = false
-                                    onJumpToFolder(track.folderPath)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("File Info") },
-                                leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
-                                onClick = {
-                                    headerMenuExpanded = false
-                                    onOpenFileInfo()
-                                }
-                            )
-                            HorizontalDivider(color = glassDividerColor())
-                            Text(
-                                text = if (track.rating > 0) "RATE TRACK (${track.rating}★)" else "RATE TRACK",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 2.dp)
-                            )
-                            Row(
-                                modifier = Modifier.padding(horizontal = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(0.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                (1..5).forEach { star ->
-                                    IconButton(
-                                        onClick = {
-                                            val next = if (track.rating == star) 0 else star
-                                            onRateTrack(next)
-                                            headerMenuExpanded = false
-                                        },
-                                        modifier = Modifier.testTag("now_playing_rate_star_$star")
-                                    ) {
-                                        Text(
-                                            text = if (star <= track.rating) "★" else "☆",
-                                            style = MaterialTheme.typography.titleLarge,
-                                            color = if (star <= track.rating) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                            HorizontalDivider(color = glassDividerColor())
-                            listOf(0 to "Repeat One: Continuous", 2 to "Repeat One: 2×", 3 to "Repeat One: 3×", 5 to "Repeat One: 5×").forEach { (count, label) ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = if (repeatOneTargetCount == count) "✓ $label" else label,
-                                            color = if (repeatOneTargetCount == count) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                        )
-                                    },
-                                    onClick = {
-                                        headerMenuExpanded = false
-                                        onSetRepeatOneCount(count)
-                                    }
-                                )
-                            }
-                        }
-                    }
+                if (selectedTab == 1) {
+                    TrackActionsCluster(
+                        track = track,
+                        menuExpanded = headerMenuExpanded,
+                        repeatOneTargetCount = repeatOneTargetCount,
+                        onMenuExpandedChange = { headerMenuExpanded = it },
+                        onToggleFavorite = onToggleFavorite,
+                        onOpenEditInfo = onOpenEditInfo,
+                        onJumpToAlbum = onJumpToAlbum,
+                        onJumpToArtist = onJumpToArtist,
+                        onJumpToFolder = onJumpToFolder,
+                        onOpenFileInfo = onOpenFileInfo,
+                        onRateTrack = onRateTrack,
+                        onSetRepeatOneCount = onSetRepeatOneCount,
+                        onOpenEqualizer = onOpenEqualizer
+                    )
                 }
             }
 
@@ -524,8 +460,11 @@ fun NowPlayingTabContent(
                                     artworkSize = artworkSize,
                                     vinylStyle = vinylArtworkStyle,
                                     isPlaying = isPlaying,
+                                    skipIntervalSeconds = skipIntervalSeconds,
                                     onSwipeNext = onNext,
                                     onSwipePrevious = onPrevious,
+                                    onDoubleTapSeekBack = onSeekBack10,
+                                    onDoubleTapSeekForward = onSeekForward10,
                                     onSwipeUpQueue = { showUpNextSheet = true }
                                 )
 
@@ -598,44 +537,119 @@ fun NowPlayingTabContent(
                                     }
                                 }
 
-                                Spacer(modifier = Modifier.height(if (tightLayout) 4.dp else 8.dp))
+                                Spacer(modifier = Modifier.height(if (tightLayout) 6.dp else 10.dp))
 
-                                Text(
-                                    text = track.displayTitle,
-                                    style = if (tightLayout) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = if (tightLayout) 1 else 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
                                 Row(
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text(
-                                        text = "${track.displayArtist} • ${track.displayAlbum}",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    if (track.isCueSplit) {
-                                        Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.90f),
-                                            modifier = Modifier.testTag("now_playing_cue_badge")
-                                        ) {
+                                    AnimatedContent(
+                                        targetState = track,
+                                        transitionSpec = {
+                                            (fadeIn(tween(220)) + scaleIn(initialScale = 0.98f, animationSpec = tween(220)))
+                                                .togetherWith(fadeOut(tween(150)))
+                                        },
+                                        contentKey = { it.id },
+                                        label = "np_title_crossfade",
+                                        modifier = Modifier.weight(1f)
+                                    ) { animatedTrack ->
+                                        Column {
                                             Text(
-                                                text = "CUE",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                text = animatedTrack.displayTitle,
+                                                style = if (tightLayout) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = if (tightLayout) 1 else 2,
+                                                overflow = TextOverflow.Ellipsis
                                             )
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = "${animatedTrack.displayArtist} • ${animatedTrack.displayAlbum}",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                if (animatedTrack.isCueSplit) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.90f),
+                                                        modifier = Modifier.testTag("now_playing_cue_badge")
+                                                    ) {
+                                                        Text(
+                                                            text = "CUE",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            // Compact audio format & active DSP status badge
+                                            val formatSummary = remember(animatedTrack.id, activeAudioInfo, replayGainMode, replayGainPreampDb, replayGainPreventClipping, crossfeedMode, eqEnabled) {
+                                                val parts = mutableListOf<String>()
+                                                val extFallback = animatedTrack.fileName.substringAfterLast('.', "").uppercase(Locale.US).takeIf { it.isNotBlank() }
+                                                val fmtLabel = activeAudioInfo?.formatLabel?.takeIf { it.isNotBlank() && it != "Unknown" } ?: extFallback
+                                                if (fmtLabel != null) parts += fmtLabel
+                                                val srOrBr = activeAudioInfo?.let { info ->
+                                                    when {
+                                                        fmtLabel in setOf("FLAC", "WAV", "ALAC", "OGG", "OPUS") && info.sampleRateLabel.isNotBlank() && info.sampleRateLabel != "Unknown" -> info.sampleRateLabel
+                                                        info.bitrateLabel.isNotBlank() && info.bitrateLabel != "Unknown" -> info.bitrateLabel
+                                                        else -> null
+                                                    }
+                                                }
+                                                if (srOrBr != null) parts += srOrBr
+                                                if (replayGainMode != ReplayGainMode.OFF && (animatedTrack.replayGainTrackDb != null || animatedTrack.replayGainAlbumDb != null)) {
+                                                    val g = ReplayGainScanner.resolveGainDb(animatedTrack, replayGainMode, replayGainPreampDb, replayGainPreventClipping)
+                                                    parts += String.format(Locale.US, "RG %+.1fdB", g)
+                                                }
+                                                if (crossfeedMode != CrossfeedMode.OFF) parts += "BS2B"
+                                                if (eqEnabled) parts += "EQ"
+                                                parts.joinToString(" · ")
+                                            }
+                                            if (formatSummary.isNotBlank()) {
+                                                Spacer(modifier = Modifier.height(4.dp))
+                                                Surface(
+                                                    onClick = onOpenFileInfo,
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f),
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .testTag("now_playing_format_dsp_badge")
+                                                ) {
+                                                    Text(
+                                                        text = formatSummary,
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
+
+                                    TrackActionsCluster(
+                                        track = track,
+                                        menuExpanded = headerMenuExpanded,
+                                        repeatOneTargetCount = repeatOneTargetCount,
+                                        onMenuExpandedChange = { headerMenuExpanded = it },
+                                        onToggleFavorite = onToggleFavorite,
+                                        onOpenEditInfo = onOpenEditInfo,
+                                        onJumpToAlbum = onJumpToAlbum,
+                                        onJumpToArtist = onJumpToArtist,
+                                        onJumpToFolder = onJumpToFolder,
+                                        onOpenFileInfo = onOpenFileInfo,
+                                        onRateTrack = onRateTrack,
+                                        onSetRepeatOneCount = onSetRepeatOneCount,
+                                        onOpenEqualizer = onOpenEqualizer
+                                    )
                                 }
                             }
                         }
@@ -689,25 +703,86 @@ fun NowPlayingTabContent(
                     }
                 }
 
-                Slider(
-                    value = sliderValue,
-                    onValueChange = {
-                        isScrubbing = true
-                        scrubValue = it
-                    },
-                    onValueChangeFinished = {
-                        onSeek((scrubValue * durationMs).toLong())
-                        isScrubbing = false
-                    },
-                    colors = SliderDefaults.colors(
-                        thumbColor = MaterialTheme.colorScheme.primary,
-                        activeTrackColor = MaterialTheme.colorScheme.primary,
-                        inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("now_playing_seek_slider")
-                )
+                // Floating scrubber preview tooltip + seek slider
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val hasSyncedLyrics = remember(lyrics) {
+                        lyrics.isNotEmpty() && lyrics.first().timestampMs >= 0L
+                    }
+                    val previewLyric = remember(isScrubbing, displayedPosition, lyrics, hasSyncedLyrics, lyricOffsetMs) {
+                        if (!isScrubbing || !hasSyncedLyrics) null
+                        else {
+                            val idx = LrcParser.activeLineIndex(lyrics, displayedPosition + lyricOffsetMs)
+                            lyrics.getOrNull(idx)?.text
+                        }
+                    }
+
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        AnimatedVisibility(
+                            visible = isScrubbing,
+                            enter = fadeIn(tween(110)) + scaleIn(initialScale = 0.92f, animationSpec = tween(110)),
+                            exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.92f, animationSpec = tween(140)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 2.dp)
+                        ) {
+                            val alignBias = (sliderValue * 2f - 1f).coerceIn(-0.85f, 0.85f)
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = BiasAlignment(alignBias, 0f)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.inverseSurface,
+                                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                                    shadowElevation = 6.dp,
+                                    modifier = Modifier.testTag("now_playing_scrub_preview")
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier
+                                            .widthIn(max = 220.dp)
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = LrcParser.formatDuration(displayedPosition),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        if (!previewLyric.isNullOrBlank()) {
+                                            Text(
+                                                text = previewLyric,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.82f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Slider(
+                            value = sliderValue,
+                            onValueChange = {
+                                isScrubbing = true
+                                scrubValue = it
+                            },
+                            onValueChangeFinished = {
+                                onSeek((scrubValue * durationMs).toLong())
+                                isScrubbing = false
+                            },
+                            colors = SliderDefaults.colors(
+                                thumbColor = MaterialTheme.colorScheme.primary,
+                                activeTrackColor = MaterialTheme.colorScheme.primary,
+                                inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("now_playing_seek_slider")
+                        )
+                    }
+                }
 
                 Row(
                     modifier = Modifier
@@ -787,11 +862,26 @@ fun NowPlayingTabContent(
                             }
                         }
                     }
-                    Text(
-                        text = LrcParser.formatDuration(durationMs),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    val remainingMs = (durationMs - displayedPosition).coerceAtLeast(0L)
+                    Box(
+                        contentAlignment = Alignment.CenterEnd,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showRemainingTime = !showRemainingTime }
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                            .testTag("now_playing_duration_toggle")
+                    ) {
+                        Text(
+                            text = if (showRemainingTime && durationMs > 0L) {
+                                "-${LrcParser.formatDuration(remainingMs)}"
+                            } else {
+                                LrcParser.formatDuration(durationMs)
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (showRemainingTime) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
 
                 if (loopStartMs != null && loopEndMs != null) {
@@ -841,9 +931,17 @@ fun NowPlayingTabContent(
                             modifier = Modifier.size(34.dp)
                         )
                     }
+                    val playPillCorner by animateDpAsState(
+                        targetValue = if (isPlaying) 18.dp else 28.dp,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        ),
+                        label = "np_play_pill_corner"
+                    )
                     Surface(
                         onClick = onTogglePlay,
-                        shape = RoundedCornerShape(22.dp),
+                        shape = RoundedCornerShape(playPillCorner),
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
                             .width(88.dp)
@@ -851,12 +949,18 @@ fun NowPlayingTabContent(
                             .testTag("np_play_pause_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                contentDescription = if (isPlaying) "Pause" else "Play",
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(34.dp)
-                            )
+                            Crossfade(
+                                targetState = isPlaying,
+                                animationSpec = tween(160),
+                                label = "np_play_pause_icon"
+                            ) { playing ->
+                                Icon(
+                                    imageVector = if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    contentDescription = if (playing) "Pause" else "Play",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                            }
                         }
                     }
                     IconButton(
@@ -1272,9 +1376,12 @@ private fun SwipeableAlbumArtwork(
     artworkSize: Dp = 232.dp,
     vinylStyle: Boolean = false,
     isPlaying: Boolean = false,
+    skipIntervalSeconds: Int = 10,
     onSwipeNext: () -> Unit,
     onSwipePrevious: () -> Unit,
-    onSwipeUpQueue: () -> Unit = {}
+    onSwipeUpQueue: () -> Unit = {},
+    onDoubleTapSeekBack: () -> Unit = {},
+    onDoubleTapSeekForward: () -> Unit = {}
 ) {
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
@@ -1283,6 +1390,34 @@ private fun SwipeableAlbumArtwork(
     val thresholdPx = with(density) { 72.dp.toPx() }
     val exitShiftPx = with(density) { 260.dp.toPx() }
     var discAngle by remember { mutableFloatStateOf(0f) }
+
+    // Smooth Apple Music-style lift when playback is active vs resting when paused.
+    val playLiftScale by animateFloatAsState(
+        targetValue = if (isPlaying) 1.0f else 0.92f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessLow
+        ),
+        label = "np_artwork_lift_scale"
+    )
+    val playLiftElevation by animateDpAsState(
+        targetValue = if (isPlaying) 18.dp else 4.dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessLow
+        ),
+        label = "np_artwork_lift_elevation"
+    )
+
+    // Double-tap left/right seek feedback state (-1 = back, 1 = forward, 0 = hidden).
+    var doubleTapSide by remember { mutableIntStateOf(0) }
+    var lastDoubleTapSide by remember { mutableIntStateOf(1) }
+    var doubleTapSeq by remember { mutableIntStateOf(0) }
+    LaunchedEffect(doubleTapSeq) {
+        if (doubleTapSeq == 0) return@LaunchedEffect
+        delay(560L)
+        doubleTapSide = 0
+    }
 
     LaunchedEffect(vinylStyle, isPlaying) {
         if (!vinylStyle || !isPlaying) return@LaunchedEffect
@@ -1299,6 +1434,7 @@ private fun SwipeableAlbumArtwork(
     val dragProgress = (abs(offsetY.value) / (exitShiftPx * 1.1f)).coerceIn(0f, 1f)
     val swipeScale = (1f - dragProgress * 0.08f).coerceIn(0.92f, 1f)
     val swipeAlpha = (1f - dragProgress * 0.65f).coerceIn(0.35f, 1f)
+    val combinedScale = swipeScale * playLiftScale
 
     Box(
         contentAlignment = Alignment.Center,
@@ -1350,6 +1486,22 @@ private fun SwipeableAlbumArtwork(
                     }
                 )
             }
+            .pointerInput(track.id, skipIntervalSeconds) {
+                detectTapGestures(
+                    onDoubleTap = { offset ->
+                        val side = if (offset.x < size.width / 2f) {
+                            onDoubleTapSeekBack()
+                            -1
+                        } else {
+                            onDoubleTapSeekForward()
+                            1
+                        }
+                        lastDoubleTapSide = side
+                        doubleTapSide = side
+                        doubleTapSeq++
+                    }
+                )
+            }
             .testTag("np_swipeable_artwork")
     ) {
         if (vinylStyle) {
@@ -1359,11 +1511,16 @@ private fun SwipeableAlbumArtwork(
                     .size(artworkSize)
                     .graphicsLayer {
                         translationY = offsetY.value
-                        scaleX = swipeScale
-                        scaleY = swipeScale
+                        scaleX = combinedScale
+                        scaleY = combinedScale
                         rotationZ = discAngle
                         alpha = swipeAlpha
                     }
+                    .shadow(
+                        elevation = playLiftElevation,
+                        shape = CircleShape,
+                        clip = false
+                    )
                     .testTag("np_vinyl_disc")
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
@@ -1414,19 +1571,25 @@ private fun SwipeableAlbumArtwork(
                         style = Stroke(width = 1.5.dp.toPx())
                     )
                 }
-                // Center circular album label
-                ArtworkImage(
-                    artworkUri = track.artworkUri,
-                    initials = track.initials,
-                    contentDescription = "${track.displayTitle} vinyl cover art",
-                    size = artworkSize * 0.52f,
-                    cornerRadius = artworkSize * 0.26f,
-                    modifier = Modifier.border(
-                        width = 2.dp,
-                        color = Color(0xFF2B2F36),
-                        shape = CircleShape
+                // Crossfade center circular album label on track change
+                Crossfade(
+                    targetState = track,
+                    animationSpec = tween(220),
+                    label = "np_vinyl_artwork_crossfade"
+                ) { displayTrack ->
+                    ArtworkImage(
+                        artworkUri = displayTrack.artworkUri,
+                        initials = displayTrack.initials,
+                        contentDescription = "${displayTrack.displayTitle} vinyl cover art",
+                        size = artworkSize * 0.52f,
+                        cornerRadius = artworkSize * 0.26f,
+                        modifier = Modifier.border(
+                            width = 2.dp,
+                            color = Color(0xFF2B2F36),
+                            shape = CircleShape
+                        )
                     )
-                )
+                }
                 // Tiny center spindle hole
                 Box(
                     modifier = Modifier
@@ -1437,19 +1600,66 @@ private fun SwipeableAlbumArtwork(
                 )
             }
         } else {
-            ArtworkImage(
-                artworkUri = track.artworkUri,
-                initials = track.initials,
-                contentDescription = "${track.displayTitle} large cover art (swipe up for next, swipe down for previous)",
-                size = artworkSize,
-                cornerRadius = 18.dp,
-                modifier = Modifier.graphicsLayer {
-                    translationY = offsetY.value
-                    scaleX = swipeScale
-                    scaleY = swipeScale
-                    alpha = swipeAlpha
+            Box(
+                modifier = Modifier
+                    .size(artworkSize)
+                    .graphicsLayer {
+                        translationY = offsetY.value
+                        scaleX = combinedScale
+                        scaleY = combinedScale
+                        alpha = swipeAlpha
+                    }
+                    .shadow(
+                        elevation = playLiftElevation,
+                        shape = RoundedCornerShape(18.dp),
+                        clip = false
+                    )
+            ) {
+                Crossfade(
+                    targetState = track,
+                    animationSpec = tween(220),
+                    label = "np_artwork_crossfade"
+                ) { displayTrack ->
+                    ArtworkImage(
+                        artworkUri = displayTrack.artworkUri,
+                        initials = displayTrack.initials,
+                        contentDescription = "${displayTrack.displayTitle} large cover art (swipe up for next, swipe down for previous, double-tap left or right to seek)",
+                        size = artworkSize,
+                        cornerRadius = 18.dp
+                    )
                 }
-            )
+            }
+        }
+
+        // Translucent fading pill overlay confirming double-tap seek direction and amount.
+        AnimatedVisibility(
+            visible = doubleTapSide != 0,
+            enter = fadeIn(tween(110)) + scaleIn(tween(110), initialScale = 0.88f),
+            exit = fadeOut(tween(220)) + scaleOut(tween(220), targetScale = 0.94f),
+            modifier = Modifier
+                .align(if (lastDoubleTapSide < 0) Alignment.CenterStart else Alignment.CenterEnd)
+                .padding(horizontal = 18.dp)
+        ) {
+            val label = if (lastDoubleTapSide < 0) {
+                "« -${skipIntervalSeconds}s"
+            } else {
+                "+${skipIntervalSeconds}s »"
+            }
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.72f),
+                contentColor = Color.White,
+                modifier = Modifier.testTag("np_double_tap_seek_hint")
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                )
+            }
         }
     }
 }
@@ -1985,4 +2195,179 @@ private fun LoopNudgePill(
         }
     }
 }
+
+@Composable
+private fun TrackActionsCluster(
+    track: TrackEntity,
+    menuExpanded: Boolean,
+    repeatOneTargetCount: Int,
+    onMenuExpandedChange: (Boolean) -> Unit,
+    onToggleFavorite: () -> Unit,
+    onOpenEditInfo: () -> Unit,
+    onJumpToAlbum: (String) -> Unit,
+    onJumpToArtist: (String) -> Unit,
+    onJumpToFolder: (String) -> Unit,
+    onOpenFileInfo: () -> Unit,
+    onRateTrack: (Int) -> Unit,
+    onSetRepeatOneCount: (Int) -> Unit,
+    onOpenEqualizer: () -> Unit
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(
+            onClick = onToggleFavorite,
+            modifier = Modifier.testTag("now_playing_favorite_button")
+        ) {
+            Icon(
+                imageVector = if (track.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                contentDescription = if (track.isFavorite) "Remove favorite" else "Add to favorites",
+                tint = if (track.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+        Box {
+            IconButton(
+                onClick = { onMenuExpandedChange(true) },
+                modifier = Modifier.testTag("now_playing_more_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = "More track actions",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { onMenuExpandedChange(false) },
+                containerColor = glassDialogColor(MaterialTheme.colorScheme.surfaceContainerHigh),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Text(
+                    text = "TRACK",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 16.dp, top = 6.dp, bottom = 2.dp)
+                )
+                DropdownMenuItem(
+                    text = { Text("Edit Track Info") },
+                    leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                    onClick = {
+                        onMenuExpandedChange(false)
+                        onOpenEditInfo()
+                    },
+                    modifier = Modifier.testTag("now_playing_edit_info_button")
+                )
+                DropdownMenuItem(
+                    text = { Text("File Info") },
+                    leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
+                    onClick = {
+                        onMenuExpandedChange(false)
+                        onOpenFileInfo()
+                    }
+                )
+                HorizontalDivider(color = glassDividerColor())
+                Text(
+                    text = "GO TO",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 2.dp)
+                )
+                DropdownMenuItem(
+                    text = { Text("Album") },
+                    leadingIcon = { Icon(Icons.Default.Album, contentDescription = null) },
+                    onClick = {
+                        onMenuExpandedChange(false)
+                        onJumpToAlbum(track.displayAlbum)
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Artist") },
+                    leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
+                    onClick = {
+                        onMenuExpandedChange(false)
+                        onJumpToArtist(track.displayArtist)
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Folder") },
+                    leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null) },
+                    onClick = {
+                        onMenuExpandedChange(false)
+                        onJumpToFolder(track.folderPath)
+                    }
+                )
+                HorizontalDivider(color = glassDividerColor())
+                Text(
+                    text = if (track.rating > 0) "RATE (${track.rating}★)" else "RATE",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 2.dp)
+                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(0.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    (1..5).forEach { star ->
+                        IconButton(
+                            onClick = {
+                                val next = if (track.rating == star) 0 else star
+                                onRateTrack(next)
+                                onMenuExpandedChange(false)
+                            },
+                            modifier = Modifier.testTag("now_playing_rate_star_$star")
+                        ) {
+                            Text(
+                                text = if (star <= track.rating) "★" else "☆",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = if (star <= track.rating) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = glassDividerColor())
+                Text(
+                    text = "REPEAT ONE",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 2.dp)
+                )
+                listOf(0 to "Continuous", 2 to "2×", 3 to "3×", 5 to "5×").forEach { (count, label) ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = if (repeatOneTargetCount == count) "✓ $label" else label,
+                                color = if (repeatOneTargetCount == count) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            )
+                        },
+                        onClick = {
+                            onMenuExpandedChange(false)
+                            onSetRepeatOneCount(count)
+                        }
+                    )
+                }
+                HorizontalDivider(color = glassDividerColor())
+                Text(
+                    text = "AUDIO",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 2.dp)
+                )
+                DropdownMenuItem(
+                    text = { Text("Equalizer & DSP") },
+                    leadingIcon = { Icon(Icons.Default.GraphicEq, contentDescription = null) },
+                    onClick = {
+                        onMenuExpandedChange(false)
+                        onOpenEqualizer()
+                    }
+                )
+            }
+        }
+    }
+}
+
 

@@ -424,6 +424,28 @@ class PlaybackController(private val context: Context) {
         )
     }
 
+    fun setReplayGainDb(gainDb: Float) {
+        val controller = mediaController ?: return
+        val args = Bundle().apply {
+            putFloat(BeatzPlaybackService.EXTRA_REPLAY_GAIN_DB, gainDb.coerceIn(-18f, 12f))
+        }
+        controller.sendCustomCommand(
+            SessionCommand(BeatzPlaybackService.ACTION_SET_REPLAY_GAIN, Bundle.EMPTY),
+            args
+        )
+    }
+
+    fun setCrossfeedMode(mode: com.example.data.local.CrossfeedMode) {
+        val controller = mediaController ?: return
+        val args = Bundle().apply {
+            putString(BeatzPlaybackService.EXTRA_CROSSFEED_MODE, mode.name)
+        }
+        controller.sendCustomCommand(
+            SessionCommand(BeatzPlaybackService.ACTION_SET_CROSSFEED, Bundle.EMPTY),
+            args
+        )
+    }
+
     fun setAutoSwitchEqByDevice(enabled: Boolean) {
         val controller = mediaController ?: return
         val args = Bundle().apply {

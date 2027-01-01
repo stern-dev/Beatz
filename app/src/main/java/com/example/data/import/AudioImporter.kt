@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
 import com.example.data.local.LyricEntity
 import com.example.data.local.TrackEntity
+import com.example.data.power.AudioInfoInspector
 import com.example.data.repository.BeatzRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -498,7 +499,12 @@ class AudioImporter(
             durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull() ?: 0L
 
-            val embedded = retriever.embeddedPicture
+            val mime = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE).orEmpty()
+            val embedded = if (AudioInfoInspector.supportsEmbeddedPicture(mime, fileName)) {
+                runCatching { retriever.embeddedPicture }.getOrNull()
+            } else {
+                null
+            }
             if (embedded != null && embedded.isNotEmpty()) {
                 val hash = sha256Short(uri.toString())
                 val outFile = File(artworkCacheDir, "art_$hash.jpg")
@@ -586,16 +592,23 @@ class AudioImporter(
             val cachedFile = File(artworkCacheDir, "art_$hash.jpg")
             if (cachedFile.exists()) return@runCatching Uri.fromFile(cachedFile).toString()
 
-            val retriever = MediaMetadataRetriever()
-            try {
-                retriever.setDataSource(context, contentUri)
-                val embedded = retriever.embeddedPicture
-                if (embedded != null && embedded.isNotEmpty()) {
-                    FileOutputStream(cachedFile).use { it.write(embedded) }
-                    return@runCatching Uri.fromFile(cachedFile).toString()
+            if (!track.isDemo) {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(context, contentUri)
+                    val mime = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE).orEmpty()
+                    val embedded = if (AudioInfoInspector.supportsEmbeddedPicture(mime, track.fileName)) {
+                        runCatching { retriever.embeddedPicture }.getOrNull()
+                    } else {
+                        null
+                    }
+                    if (embedded != null && embedded.isNotEmpty()) {
+                        FileOutputStream(cachedFile).use { it.write(embedded) }
+                        return@runCatching Uri.fromFile(cachedFile).toString()
+                    }
+                } finally {
+                    runCatching { retriever.release() }
                 }
-            } finally {
-                runCatching { retriever.release() }
             }
             null
         }.getOrNull()

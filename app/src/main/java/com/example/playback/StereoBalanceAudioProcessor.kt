@@ -5,10 +5,12 @@ import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
+import com.example.data.local.CrossfeedMode
 import java.nio.ByteBuffer
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.log10
 import kotlin.math.pow
@@ -18,7 +20,9 @@ import kotlin.math.tanh
 
 /**
  * Lightweight, allocation-free Media3 PCM processor providing:
+ * - ReplayGain track/album loudness normalization gain
  * - Preamp gain (-12 dB to +12 dB)
+ * - Bauer Stereophonic-to-Binaural (BS2B) headphone crossfeed (Off/Subtle/Natural/Wide)
  * - Stereo L/R balance (-1.0 full left .. 0.0 center .. +1.0 full right)
  * - Stereo-to-Mono downmix (great for single-earbud listening)
  * - Always-on transparent C1 tanh soft-clip limiter protecting boosted output
@@ -46,6 +50,9 @@ class StereoBalanceAudioProcessor : BaseAudioProcessor() {
     private var preampLinear: Float = 1.0f
 
     @Volatile
+    private var replayGainLinear: Float = 1.0f
+
+    @Volatile
     private var leftGain: Float = 1.0f
 
     @Volatile
@@ -53,6 +60,18 @@ class StereoBalanceAudioProcessor : BaseAudioProcessor() {
 
     @Volatile
     private var monoEnabled: Boolean = false
+
+    @Volatile
+    private var crossfeedMode: CrossfeedMode = CrossfeedMode.OFF
+
+    // BS2B complementary single-pole crossfeed coefficients (mono-flat across all frequencies)
+    @Volatile private var cfLpAlpha: Float = 0f
+    @Volatile private var cfLpBeta: Float = 0f
+    @Volatile private var cfFeedGain: Float = 0f
+
+    // Crossfeed filter state (audio-thread owned, zero GC)
+    private var cfLpL: Float = 0f
+    private var cfLpR: Float = 0f
 
     @Volatile
     private var spectrumEnabled: Boolean = false
@@ -135,6 +154,39 @@ class StereoBalanceAudioProcessor : BaseAudioProcessor() {
         monoEnabled = mono
     }
 
+    fun configureReplayGain(gainDb: Float) {
+        val clampedDb = gainDb.coerceIn(-18f, 12f)
+        replayGainLinear = 10.0.pow((clampedDb / 20.0)).toFloat()
+    }
+
+    fun configureCrossfeed(mode: CrossfeedMode) {
+        crossfeedMode = mode
+        rebuildCrossfeedCoeffs(configuredSampleRate, mode)
+    }
+
+    /**
+     * Computes exact complementary single-pole BS2B crossfeed coefficients:
+     * low-frequency content below fc gently feeds the opposite ear with gain gLo
+     * while subtracting the same amount from the direct ear, keeping mono signals
+     * mathematically flat across the entire spectrum with zero clipping.
+     */
+    private fun rebuildCrossfeedCoeffs(sampleRate: Int, mode: CrossfeedMode) {
+        if (mode == CrossfeedMode.OFF) {
+            cfLpAlpha = 0f
+            cfLpBeta = 0f
+            cfFeedGain = 0f
+            return
+        }
+        val sr = sampleRate.coerceAtLeast(8000).toDouble()
+        val fc = mode.cutoffHz.toDouble()
+        val beta = exp(-2.0 * PI * fc / sr)
+        // Map feedDb (4.5/6.0/9.5 dB attenuation) into balanced crossfeed ratio (clamped <= 0.45)
+        val gLo = (10.0.pow(-mode.feedDb.toDouble() / 20.0) * 0.65).coerceIn(0.05, 0.45)
+        cfLpAlpha = (1.0 - beta).toFloat()
+        cfLpBeta = beta.toFloat()
+        cfFeedGain = gLo.toFloat()
+    }
+
     fun setSpectrumEnabled(enabled: Boolean) {
         spectrumEnabled = enabled
         if (!enabled) {
@@ -144,7 +196,9 @@ class StereoBalanceAudioProcessor : BaseAudioProcessor() {
 
     private fun isBypassed(): Boolean {
         return !monoEnabled &&
+            crossfeedMode == CrossfeedMode.OFF &&
             abs(preampLinear - 1f) < 0.002f &&
+            abs(replayGainLinear - 1f) < 0.002f &&
             abs(leftGain - 1f) < 0.002f &&
             abs(rightGain - 1f) < 0.002f
     }
@@ -174,6 +228,7 @@ class StereoBalanceAudioProcessor : BaseAudioProcessor() {
         }
         if (inputAudioFormat.sampleRate != configuredSampleRate && inputAudioFormat.sampleRate > 0) {
             rebuildBandMapping(inputAudioFormat.sampleRate)
+            rebuildCrossfeedCoeffs(inputAudioFormat.sampleRate, crossfeedMode)
         }
         return inputAudioFormat
     }
@@ -184,6 +239,8 @@ class StereoBalanceAudioProcessor : BaseAudioProcessor() {
         samplesSinceFft = 0
         peakLimiterReductionDb = 0f
         smoothedBands.fill(0f)
+        cfLpL = 0f
+        cfLpR = 0f
     }
 
     override fun onReset() {
@@ -210,10 +267,14 @@ class StereoBalanceAudioProcessor : BaseAudioProcessor() {
             return
         }
 
-        val pGain = preampLinear
+        val pGain = preampLinear * replayGainLinear
         val lGain = leftGain * pGain
         val rGain = rightGain * pGain
         val mono = monoEnabled
+        val applyCrossfeed = !mono && crossfeedMode != CrossfeedMode.OFF && channels == 2
+        val lpAlpha = cfLpAlpha
+        val lpBeta = cfLpBeta
+        val feedGain = cfFeedGain
 
         when (encoding) {
             C.ENCODING_PCM_16BIT -> {
@@ -227,6 +288,15 @@ class StereoBalanceAudioProcessor : BaseAudioProcessor() {
                             val mid = (rawL + rawR) * 0.5f
                             outL = softLimit(mid * lGain)
                             outR = softLimit(mid * rGain)
+                        } else if (applyCrossfeed) {
+                            val lpL = lpAlpha * rawL + lpBeta * cfLpL
+                            val lpR = lpAlpha * rawR + lpBeta * cfLpR
+                            cfLpL = lpL
+                            cfLpR = lpR
+                            val crossL = feedGain * lpL
+                            val crossR = feedGain * lpR
+                            outL = softLimit((rawL - crossL + crossR) * lGain)
+                            outR = softLimit((rawR - crossR + crossL) * rGain)
                         } else {
                             outL = softLimit(rawL * lGain)
                             outR = softLimit(rawR * rGain)
@@ -259,6 +329,15 @@ class StereoBalanceAudioProcessor : BaseAudioProcessor() {
                             val mid = (rawL + rawR) * 0.5f
                             outL = softLimit(mid * lGain)
                             outR = softLimit(mid * rGain)
+                        } else if (applyCrossfeed) {
+                            val lpL = lpAlpha * rawL + lpBeta * cfLpL
+                            val lpR = lpAlpha * rawR + lpBeta * cfLpR
+                            cfLpL = lpL
+                            cfLpR = lpR
+                            val crossL = feedGain * lpL
+                            val crossR = feedGain * lpR
+                            outL = softLimit((rawL - crossL + crossR) * lGain)
+                            outR = softLimit((rawR - crossR + crossL) * rGain)
                         } else {
                             outL = softLimit(rawL * lGain)
                             outR = softLimit(rawR * rGain)

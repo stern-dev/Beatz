@@ -20,7 +20,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SmartPlaylistEntity::class,
         QueueSnapshotEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class BeatzDatabase : RoomDatabase() {
@@ -154,6 +154,15 @@ abstract class BeatzDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tracks ADD COLUMN replayGainTrackDb REAL")
+                db.execSQL("ALTER TABLE tracks ADD COLUMN replayGainAlbumDb REAL")
+                db.execSQL("ALTER TABLE tracks ADD COLUMN replayGainPeak REAL")
+                db.execSQL("ALTER TABLE tracks ADD COLUMN loudnessAnalyzedAt INTEGER")
+            }
+        }
+
         fun getInstance(context: Context): BeatzDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -167,7 +176,8 @@ abstract class BeatzDatabase : RoomDatabase() {
                         MIGRATION_3_4,
                         MIGRATION_4_5,
                         MIGRATION_5_6,
-                        MIGRATION_6_7
+                        MIGRATION_6_7,
+                        MIGRATION_7_8
                     )
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()

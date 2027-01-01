@@ -61,6 +61,34 @@ interface BeatzDao {
     @Query("UPDATE tracks SET overrideAlbum = :album WHERE id IN (:trackIds)")
     suspend fun batchUpdateAlbum(trackIds: List<Long>, album: String)
 
+    @Query(
+        """
+        UPDATE tracks SET
+            replayGainTrackDb = :trackGainDb,
+            replayGainAlbumDb = :albumGainDb,
+            replayGainPeak = :peak,
+            loudnessAnalyzedAt = :analyzedAt
+        WHERE id = :trackId
+        """
+    )
+    suspend fun updateTrackReplayGain(
+        trackId: Long,
+        trackGainDb: Float?,
+        albumGainDb: Float?,
+        peak: Float?,
+        analyzedAt: Long?
+    )
+
+    @Query(
+        "UPDATE tracks SET replayGainAlbumDb = :albumGainDb WHERE id IN (:trackIds)"
+    )
+    suspend fun updateTracksAlbumReplayGain(trackIds: List<Long>, albumGainDb: Float?)
+
+    @Query(
+        "UPDATE tracks SET replayGainTrackDb = NULL, replayGainAlbumDb = NULL, replayGainPeak = NULL, loudnessAnalyzedAt = NULL"
+    )
+    suspend fun clearAllReplayGain()
+
     @Query("DELETE FROM tracks WHERE id = :trackId")
     suspend fun deleteTrackById(trackId: Long)
 

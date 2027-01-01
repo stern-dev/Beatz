@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -87,14 +88,17 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.local.AudioDeviceCategory
 import com.example.data.local.AudioDeviceProfileCodec
+import com.example.data.local.CrossfeedMode
 import com.example.data.local.DeviceAudioProfile
 import com.example.data.local.EqPreset
 import com.example.data.local.PlaylistWithTracks
 import com.example.data.local.QueueWithTracks
+import com.example.data.local.ReplayGainMode
 import com.example.data.local.SleepTimerState
 import com.example.data.local.TrackBookmarkEntity
 import com.example.data.local.TrackEntity
 import com.example.data.lyrics.LrcParser
+import com.example.data.power.ReplayGainScanner
 import com.example.ui.theme.glassContainerColor
 import com.example.ui.theme.glassDialogColor
 import com.example.ui.theme.glassDividerColor
@@ -144,7 +148,15 @@ fun EqualizerDialog(
     onUpdateDeviceProfile: (DeviceAudioProfile) -> Unit = {},
     onResetDeviceProfile: (String) -> Unit = {},
     onDeleteDeviceProfile: (String) -> Unit = {},
-    initialDeviceKey: String? = null
+    initialDeviceKey: String? = null,
+    currentTrack: TrackEntity? = null,
+    replayGainMode: ReplayGainMode = ReplayGainMode.OFF,
+    replayGainPreampDb: Float = 0f,
+    replayGainPreventClipping: Boolean = true,
+    crossfeedMode: CrossfeedMode = CrossfeedMode.OFF,
+    onReplayGainChange: (ReplayGainMode, Float, Boolean) -> Unit = { _, _, _ -> },
+    onCrossfeedChange: (CrossfeedMode) -> Unit = {},
+    onScanCurrentTrackLoudness: (TrackEntity) -> Unit = {}
 ) {
     var editingDeviceKey by remember(initialDeviceKey, activeDeviceKey) {
         mutableStateOf(initialDeviceKey ?: activeDeviceKey)
@@ -815,6 +827,176 @@ fun EqualizerDialog(
                         modifier = Modifier.testTag("eq_mono_switch")
                     )
                 }
+
+                HorizontalDivider(color = glassDividerColor())
+
+                // ReplayGain Loudness Normalization
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "ReplayGain Loudness",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Target -18.0 LUFS for consistent volume",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        val appliedGainDb = ReplayGainScanner.resolveGainDb(
+                            track = currentTrack,
+                            mode = replayGainMode,
+                            rgPreampDb = replayGainPreampDb,
+                            preventClipping = replayGainPreventClipping
+                        )
+                        val hasTrackRg = currentTrack?.replayGainTrackDb != null || currentTrack?.replayGainAlbumDb != null
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (replayGainMode != ReplayGainMode.OFF && hasTrackRg) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            modifier = Modifier.testTag("eq_replaygain_badge")
+                        ) {
+                            Text(
+                                text = when {
+                                    currentTrack == null -> "No track"
+                                    !hasTrackRg -> "Unscanned"
+                                    replayGainMode == ReplayGainMode.OFF -> String.format(Locale.US, "%+.1f dB", currentTrack.replayGainTrackDb ?: 0f)
+                                    else -> String.format(Locale.US, "%+.1f dB", appliedGainDb)
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (replayGainMode != ReplayGainMode.OFF && hasTrackRg) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ReplayGainMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = replayGainMode == mode,
+                                onClick = { onReplayGainChange(mode, replayGainPreampDb, replayGainPreventClipping) },
+                                label = { Text(mode.label, style = MaterialTheme.typography.labelMedium) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("eq_replaygain_mode_${mode.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    if (replayGainMode != ReplayGainMode.OFF) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "RG Preamp",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = String.format(Locale.US, "%+.1f dB", replayGainPreampDb),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Slider(
+                            value = replayGainPreampDb,
+                            onValueChange = { onReplayGainChange(replayGainMode, it, replayGainPreventClipping) },
+                            valueRange = -6f..6f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = MaterialTheme.colorScheme.primary,
+                                activeTrackColor = MaterialTheme.colorScheme.primary,
+                                inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier.testTag("eq_replaygain_preamp_slider")
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Prevent clipping (peak guard)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(
+                                checked = replayGainPreventClipping,
+                                onCheckedChange = { onReplayGainChange(replayGainMode, replayGainPreampDb, it) },
+                                modifier = Modifier.testTag("eq_replaygain_clip_switch")
+                            )
+                        }
+                    }
+
+                    if (currentTrack != null && currentTrack.replayGainTrackDb == null) {
+                        TextButton(
+                            onClick = { onScanCurrentTrackLoudness(currentTrack) },
+                            modifier = Modifier.testTag("eq_replaygain_measure_button")
+                        ) {
+                            Text("Measure current track loudness", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = glassDividerColor())
+
+                // Bauer BS2B Headphone Crossfeed
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Headphone Crossfeed",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = crossfeedMode.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CrossfeedMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = crossfeedMode == mode,
+                                onClick = { onCrossfeedChange(mode) },
+                                label = { Text(mode.label, style = MaterialTheme.typography.labelMedium) },
+                                modifier = Modifier.testTag("eq_crossfeed_${mode.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
@@ -1334,7 +1516,8 @@ fun EditLyricsDialog(
     onDismiss: () -> Unit,
     isPlaying: Boolean = false,
     onTogglePlay: () -> Unit = {},
-    onSeek: (Long) -> Unit = {}
+    onSeek: (Long) -> Unit = {},
+    onOpenFullStudio: ((String) -> Unit)? = null
 ) {
     var rawText by remember(trackTitle, initialRawLrc) { mutableStateOf(initialRawLrc) }
     var syncMode by remember { mutableStateOf(false) }
@@ -1389,6 +1572,22 @@ fun EditLyricsDialog(
                             .weight(1f)
                             .testTag("edit_lyrics_mode_sync")
                     )
+                }
+
+                if (onOpenFullStudio != null) {
+                    OutlinedButton(
+                        onClick = {
+                            val currentRaw = if (syncMode) LrcParser.serializeSyncDrafts(syncDrafts) else rawText
+                            onOpenFullStudio(currentRaw)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("edit_lyrics_open_studio_button")
+                    ) {
+                        Icon(Icons.Default.Timer, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Open Full-Screen Sync Studio")
+                    }
                 }
 
                 if (syncMode) {

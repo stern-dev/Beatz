@@ -26,10 +26,14 @@ import com.example.data.lyrics.LrcParser
 import com.example.data.lyrics.LyricLine
 import com.example.data.local.QueueSnapshotEntity
 import com.example.data.local.SmartPlaylistEntity
+import com.example.data.local.CrossfeedMode
+import com.example.data.local.ReplayGainMode
 import com.example.data.power.BeatzBackupManager
 import com.example.data.power.BeatzBackupPayload
 import com.example.data.power.DuplicateFinder
 import com.example.data.power.M3uPlaylistCodec
+import com.example.data.power.ReplayGainScanState
+import com.example.data.power.ReplayGainScanner
 import com.example.data.power.SmartPlaylistEngine
 import com.example.data.preferences.PlayerPreferences
 import com.example.data.preferences.PlayerPreferencesRepository
@@ -184,6 +188,11 @@ class BeatzViewModel(
 
     private var lastActiveTrackIdForPos: Long? = null
 
+    private val _replayGainScanState = MutableStateFlow(ReplayGainScanState())
+    val replayGainScanState: StateFlow<ReplayGainScanState> = _replayGainScanState.asStateFlow()
+    private var replayGainScanJob: Job? = null
+    private var lastPushedReplayGainKey: String? = null
+
     private var sleepJob: Job? = null
     private var initialQueueLoaded = false
     private var initialLandingResolved = false
@@ -325,6 +334,24 @@ class BeatzViewModel(
 
     init {
         playbackController.connect()
+        viewModelScope.launch {
+            uiState.collect { state ->
+                val prefs = state.preferences
+                val track = state.currentTrack
+                val mode = ReplayGainMode.fromName(prefs.replayGainMode)
+                val key = "${track?.id}|${track?.replayGainTrackDb}|${track?.replayGainAlbumDb}|${track?.replayGainPeak}|${mode.name}|${prefs.replayGainPreampDb}|${prefs.replayGainPreventClipping}"
+                if (key != lastPushedReplayGainKey) {
+                    lastPushedReplayGainKey = key
+                    val gainDb = ReplayGainScanner.resolveGainDb(
+                        track = track,
+                        mode = mode,
+                        rgPreampDb = prefs.replayGainPreampDb,
+                        preventClipping = prefs.replayGainPreventClipping
+                    )
+                    playbackController.setReplayGainDb(gainDb)
+                }
+            }
+        }
         playbackController.onTrackTransition = { _, newIndex, endedNaturally ->
             viewModelScope.launch {
                 val activeId = uiState.value.activeQueueId
@@ -496,6 +523,15 @@ class BeatzViewModel(
                         preampDb = prefs.preampDb,
                         balance = prefs.audioBalance,
                         mono = prefs.monoAudioEnabled
+                    )
+                    playbackController.setCrossfeedMode(CrossfeedMode.fromName(prefs.crossfeedMode))
+                    playbackController.setReplayGainDb(
+                        ReplayGainScanner.resolveGainDb(
+                            track = target.tracks.getOrNull(target.queue.activeTrackIndex.coerceIn(0, (target.tracks.size - 1).coerceAtLeast(0))),
+                            mode = ReplayGainMode.fromName(prefs.replayGainMode),
+                            rgPreampDb = prefs.replayGainPreampDb,
+                            preventClipping = prefs.replayGainPreventClipping
+                        )
                     )
                     playbackController.setAutoSwitchEqByDevice(prefs.autoSwitchEqByDevice)
                 }
@@ -1714,6 +1750,132 @@ class BeatzViewModel(
         }
     }
 
+    // --- Audiophile DSP: ReplayGain Loudness & Bauer Crossfeed ---
+    fun setReplayGainSettings(mode: ReplayGainMode, preampDb: Float, preventClipping: Boolean) {
+        val clamped = preampDb.coerceIn(-6f, 6f)
+        viewModelScope.launch {
+            preferencesRepo.setReplayGainSettings(mode.name, clamped, preventClipping)
+            val gainDb = ReplayGainScanner.resolveGainDb(
+                track = uiState.value.currentTrack,
+                mode = mode,
+                rgPreampDb = clamped,
+                preventClipping = preventClipping
+            )
+            playbackController.setReplayGainDb(gainDb)
+        }
+    }
+
+    fun setCrossfeedMode(mode: CrossfeedMode) {
+        viewModelScope.launch {
+            preferencesRepo.setCrossfeedMode(mode.name)
+            playbackController.setCrossfeedMode(mode)
+        }
+    }
+
+    fun scanSingleTrackLoudness(context: Context, track: TrackEntity) {
+        viewModelScope.launch {
+            val result = ReplayGainScanner.scanTrack(context.applicationContext, track)
+            if (result != null) {
+                repository.updateTrackReplayGain(
+                    trackId = track.id,
+                    trackGainDb = result.trackGainDb,
+                    albumGainDb = result.albumGainDb,
+                    peak = result.peak,
+                    analyzedAt = System.currentTimeMillis()
+                )
+                val sign = if (result.trackGainDb >= 0f) "+" else ""
+                val src = if (result.fromEmbeddedTag) "tag" else "BS.1770"
+                _messages.tryEmit("Loudness $sign${"%.1f".format(result.trackGainDb)} dB ($src)")
+            } else {
+                _messages.tryEmit("Could not measure loudness for \"${track.displayTitle}\"")
+            }
+        }
+    }
+
+    fun startReplayGainScan(context: Context, onlyMissing: Boolean) {
+        if (replayGainScanJob?.isActive == true) return
+        val appContext = context.applicationContext
+        replayGainScanJob = viewModelScope.launch {
+            val allTracks = withContext(Dispatchers.IO) { repository.getAllTracksOnce() }
+            val targets = if (onlyMissing) {
+                allTracks.filter { it.replayGainTrackDb == null && it.loudnessAnalyzedAt == null }
+            } else {
+                allTracks
+            }
+            if (targets.isEmpty()) {
+                _messages.tryEmit("All tracks already have ReplayGain data")
+                return@launch
+            }
+            _replayGainScanState.value = ReplayGainScanState(
+                isScanning = true,
+                scannedCount = 0,
+                totalCount = targets.size
+            )
+            var embeddedHits = 0
+            var analyzedHits = 0
+            var errors = 0
+            try {
+                targets.forEachIndexed { idx, track ->
+                    _replayGainScanState.value = _replayGainScanState.value.copy(
+                        scannedCount = idx,
+                        currentTitle = track.displayTitle,
+                        embeddedHits = embeddedHits,
+                        analyzedHits = analyzedHits,
+                        errors = errors
+                    )
+                    val result = ReplayGainScanner.scanTrack(appContext, track)
+                    if (result != null) {
+                        if (result.fromEmbeddedTag) embeddedHits++ else analyzedHits++
+                        repository.updateTrackReplayGain(
+                            trackId = track.id,
+                            trackGainDb = result.trackGainDb,
+                            albumGainDb = result.albumGainDb,
+                            peak = result.peak,
+                            analyzedAt = System.currentTimeMillis()
+                        )
+                    } else {
+                        errors++
+                    }
+                }
+
+                // Compute album-level energy-averaged ReplayGain for albums without embedded album gain
+                val refreshed = withContext(Dispatchers.IO) { repository.getAllTracksOnce() }
+                val byAlbum = refreshed.groupBy {
+                    "${it.displayAlbum.lowercase()}|${it.displayAlbumArtist.lowercase()}"
+                }
+                byAlbum.values.forEach { albumTracks ->
+                    if (albumTracks.size < 2) return@forEach
+                    val needsAlbumGain = albumTracks.any { it.replayGainAlbumDb == null }
+                    if (!needsAlbumGain) return@forEach
+                    val gains = albumTracks.mapNotNull { it.replayGainTrackDb }
+                    val albumGain = ReplayGainScanner.computeAlbumGainDb(gains) ?: return@forEach
+                    repository.updateTracksAlbumReplayGain(
+                        albumTracks.filter { it.replayGainAlbumDb == null }.map { it.id },
+                        albumGain
+                    )
+                }
+
+                _messages.tryEmit("ReplayGain scan done • $embeddedHits tags, $analyzedHits analyzed${if (errors > 0) ", $errors skipped" else ""}")
+            } finally {
+                _replayGainScanState.value = ReplayGainScanState(isScanning = false)
+            }
+        }
+    }
+
+    fun cancelReplayGainScan() {
+        replayGainScanJob?.cancel()
+        replayGainScanJob = null
+        _replayGainScanState.value = ReplayGainScanState(isScanning = false)
+        _messages.tryEmit("ReplayGain scan cancelled")
+    }
+
+    fun clearReplayGainData() {
+        viewModelScope.launch {
+            repository.clearAllReplayGain()
+            _messages.tryEmit("Cleared ReplayGain loudness data")
+        }
+    }
+
     // --- Jump To Contextual Navigation ---
     fun jumpToAlbum(album: String) {
         _selectedArtistFilter.value = null
@@ -2269,6 +2431,17 @@ class BeatzViewModel(
                 if (p.has("visualizerTheme")) {
                     val restored = com.example.ui.theme.VisualizerColorTheme.fromName(p.optString("visualizerTheme"))
                     preferencesRepo.setVisualizerTheme(restored.name)
+                }
+                if (p.has("replayGainMode") || p.has("replayGainPreampDb") || p.has("replayGainPreventClipping")) {
+                    val rgMode = ReplayGainMode.fromName(p.optString("replayGainMode"))
+                    val rgPreamp = p.optDouble("replayGainPreampDb", 0.0).toFloat()
+                    val rgClip = p.optBoolean("replayGainPreventClipping", true)
+                    preferencesRepo.setReplayGainSettings(rgMode.name, rgPreamp, rgClip)
+                }
+                if (p.has("crossfeedMode")) {
+                    val cfMode = CrossfeedMode.fromName(p.optString("crossfeedMode"))
+                    preferencesRepo.setCrossfeedMode(cfMode.name)
+                    playbackController.setCrossfeedMode(cfMode)
                 }
             }
             syncActiveQueueToPlayer(autoPlay = false)
