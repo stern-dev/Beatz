@@ -67,6 +67,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.automirrored.filled.Sort
 import com.example.data.local.CollectionSortOption
 import com.example.data.local.PlaylistWithTracks
@@ -582,7 +583,7 @@ fun PlaylistsScreen(
             ) {
                 Text(
                     text = "${playlists.size} PLAYLIST(S)",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Button(
@@ -604,14 +605,14 @@ fun PlaylistsScreen(
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // Featured Monthly & Yearly Wrap entry card
                 item {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(18.dp))
                             .background(
                                 Brush.linearGradient(
                                     listOf(
@@ -621,7 +622,7 @@ fun PlaylistsScreen(
                                 )
                             )
                             .glassPanel(
-                                shape = RoundedCornerShape(16.dp),
+                                shape = RoundedCornerShape(18.dp),
                                 strong = true,
                                 fallbackColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.1f),
                                 fallbackBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)

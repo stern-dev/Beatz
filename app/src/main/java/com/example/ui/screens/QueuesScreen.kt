@@ -199,12 +199,12 @@ fun QueuesScreen(
                                 )
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(4.dp))
+                                        .clip(RoundedCornerShape(6.dp))
                                         .background(
                                             if (selected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f)
                                             else MaterialTheme.colorScheme.surfaceContainerHighest
                                         )
-                                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                                        .padding(horizontal = 5.dp, vertical = 1.5.dp)
                                 ) {
                                     Text(
                                         text = q.tracks.size.toString(),

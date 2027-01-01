@@ -248,23 +248,22 @@ fun NowPlayingTabContent(
             .then(
                 if (glass.enabled) {
                     Modifier.background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                accentTint.copy(alpha = 0.26f),
-                                accentTint.copy(alpha = 0.08f),
-                                Color.Transparent
-                            ),
-                            center = Offset(540f, 520f),
-                            radius = 1040f
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to accentTint.copy(alpha = 0.28f),
+                                0.36f to accentTint.copy(alpha = 0.12f),
+                                0.72f to Color.Transparent,
+                                1.0f to Color.Transparent
+                            )
                         )
                     )
                 } else {
                     Modifier.background(
                         Brush.verticalGradient(
                             colorStops = arrayOf(
-                                0.0f to accentTint.copy(alpha = 0.36f),
-                                0.38f to accentTint.copy(alpha = 0.14f),
-                                0.62f to MaterialTheme.colorScheme.background,
+                                0.0f to accentTint.copy(alpha = 0.30f),
+                                0.34f to accentTint.copy(alpha = 0.11f),
+                                0.64f to MaterialTheme.colorScheme.background,
                                 1.0f to MaterialTheme.colorScheme.background
                             )
                         )
@@ -278,7 +277,7 @@ fun NowPlayingTabContent(
                 .fillMaxSize()
                 .widthIn(max = 560.dp)
                 .align(Alignment.Center)
-                .padding(top = topContentPadding, start = 20.dp, end = 20.dp, bottom = 6.dp),
+                .padding(top = topContentPadding, start = 20.dp, end = 20.dp, bottom = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // Clean header: queue context on left, Favorite + Edit Info on right
@@ -290,9 +289,10 @@ fun NowPlayingTabContent(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "PLAYING FROM QUEUE",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.9.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
                     )
+                    Spacer(modifier = Modifier.height(1.dp))
                     Text(
                         text = queueName,
                         style = MaterialTheme.typography.labelLarge,

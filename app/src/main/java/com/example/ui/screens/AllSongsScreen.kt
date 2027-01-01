@@ -527,8 +527,9 @@ fun AllSongsScreen(
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    .padding(vertical = 4.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 items(TrackSortOption.entries) { option ->
@@ -537,6 +538,7 @@ fun AllSongsScreen(
                         selected = selected,
                         onClick = { onSelectSort(option) },
                         label = { Text(option.label, style = MaterialTheme.typography.labelSmall) },
+                        border = null,
                         trailingIcon = if (selected) {
                             {
                                 Icon(
@@ -547,6 +549,7 @@ fun AllSongsScreen(
                             }
                         } else null,
                         colors = FilterChipDefaults.filterChipColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                             selectedLabelColor = MaterialTheme.colorScheme.primary,
                             selectedTrailingIconColor = MaterialTheme.colorScheme.primary
@@ -564,6 +567,7 @@ fun AllSongsScreen(
                                 style = MaterialTheme.typography.labelSmall
                             )
                         },
+                        border = null,
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Default.FilterList,
@@ -572,6 +576,7 @@ fun AllSongsScreen(
                             )
                         },
                         colors = FilterChipDefaults.filterChipColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                             selectedLabelColor = MaterialTheme.colorScheme.primary,
                             selectedLeadingIconColor = MaterialTheme.colorScheme.primary

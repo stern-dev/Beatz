@@ -74,6 +74,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -796,13 +797,13 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                     title = {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                    .size(30.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.90f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -823,12 +824,14 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                         if (state.sleepTimer.isActive) {
                             Surface(
                                 onClick = { showSleepDialog = true },
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                modifier = Modifier.padding(end = 4.dp)
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .padding(end = 2.dp)
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
@@ -1017,7 +1020,7 @@ fun BeatzApp(viewModel: BeatzViewModel) {
                             }
                         }
                         NavigationBar(
-                            containerColor = if (glass.enabled) glass.barFill.copy(alpha = 0.55f) else MaterialTheme.colorScheme.background,
+                            containerColor = if (glass.enabled) glass.barFill.copy(alpha = 0.62f) else MaterialTheme.colorScheme.background,
                             tonalElevation = 0.dp
                         ) {
                             visibleTabs.forEach { tab ->

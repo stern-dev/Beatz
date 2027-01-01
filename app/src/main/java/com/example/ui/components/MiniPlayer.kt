@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -56,9 +57,11 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.lerp
 import com.example.data.local.TrackEntity
 import com.example.ui.theme.LocalGlassStyle
 import com.example.ui.theme.glassContainerColor
+import com.example.ui.theme.rememberArtworkAccentColor
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -116,6 +119,16 @@ fun MiniPlayerBar(
     val isDraggingRight = currentX > 2f
 
     val glass = LocalGlassStyle.current
+    val artAccent = rememberArtworkAccentColor(
+        artworkUri = track.artworkUri,
+        fallback = MaterialTheme.colorScheme.primary
+    )
+    val baseMiniColor = if (currentX != 0f || currentY != 0f) {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    } else {
+        MaterialTheme.colorScheme.surfaceContainer
+    }
+    val tintedMiniColor = lerp(baseMiniColor, artAccent, if (glass.enabled) 0.14f else 0.08f)
     val underlayColor = when {
         isDraggingDown -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f + 0.55f * verticalProgress)
         isDraggingLeft || isDraggingRight -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f + 0.55f * horizontalProgress)
@@ -371,14 +384,10 @@ fun MiniPlayerBar(
                 }
                 .clickable(onClick = onExpand),
             color = glassContainerColor(
-                fallback = if (currentX != 0f || currentY != 0f) {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainer
-                },
+                fallback = tintedMiniColor,
                 strong = currentX != 0f || currentY != 0f
             ),
-            tonalElevation = if (glass.enabled) 0.dp else 4.dp
+            tonalElevation = if (glass.enabled) 0.dp else 2.dp
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 LinearProgressIndicator(
@@ -387,24 +396,26 @@ fun MiniPlayerBar(
                         .fillMaxWidth()
                         .height(2.5.dp),
                     color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.outlineVariant
+                    trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.14f),
+                    gapSize = 0.dp,
+                    drawStopIndicator = {}
                 )
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                        .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ArtworkImage(
                         artworkUri = track.artworkUri,
                         initials = track.initials,
                         contentDescription = "${track.displayTitle} artwork",
-                        size = 44.dp,
-                        cornerRadius = 8.dp
+                        size = 46.dp,
+                        cornerRadius = 10.dp
                     )
 
-                    Spacer(modifier = Modifier.width(12.dp))
+                    Spacer(modifier = Modifier.width(14.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -478,6 +489,10 @@ fun MiniPlayerBar(
                         )
                     }
                 }
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                )
             }
         }
     }

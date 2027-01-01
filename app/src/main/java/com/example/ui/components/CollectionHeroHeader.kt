@@ -21,10 +21,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -69,12 +71,17 @@ fun CollectionHeroHeader(
     val hasTracks = tracks.isNotEmpty()
     val effectiveArtUri = artworkUri ?: tracks.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri
 
+    val heroColor = lerp(
+        MaterialTheme.colorScheme.surfaceContainer,
+        MaterialTheme.colorScheme.primary,
+        0.055f
+    )
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = glassContainerColor(MaterialTheme.colorScheme.surfaceContainer),
+        color = glassContainerColor(heroColor),
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
         Row(
             modifier = Modifier
@@ -138,7 +145,8 @@ fun CollectionHeroHeader(
                         color = if (hasTracks) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.surfaceContainerHighest,
                         modifier = Modifier
-                            .height(40.dp)
+                            .minimumInteractiveComponentSize()
+                            .height(42.dp)
                             .testTag(playButtonTestTag)
                     ) {
                         Row(

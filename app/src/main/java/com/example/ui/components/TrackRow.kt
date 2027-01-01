@@ -105,8 +105,8 @@ fun TrackRow(
     onOpenFileInfo: (() -> Unit)? = null
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    val artSize = if (compact) 34.dp else 46.dp
-    val vertPad = if (compact) 4.dp else 8.dp
+    val artSize = if (compact) 34.dp else 48.dp
+    val vertPad = if (compact) 4.dp else 9.dp
 
     val swipeEnabled = !isSelectionMode && !showReorderControls && (onPlayNext != null || onAddToQueue != null)
     val density = LocalDensity.current
@@ -120,8 +120,8 @@ fun TrackRow(
 
     val rowBackground = when {
         isDragging -> MaterialTheme.colorScheme.surfaceContainerHigh
-        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.52f)
-        isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.36f)
+        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
+        isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
         else -> MaterialTheme.colorScheme.background
     }
 
@@ -301,13 +301,13 @@ fun TrackRow(
                 initials = track.initials,
                 contentDescription = "${track.displayTitle} cover art",
                 size = artSize,
-                cornerRadius = if (compact) 6.dp else 8.dp
+                cornerRadius = if (compact) 6.dp else 10.dp
             )
             if (isActive && !isSelectionMode) {
                 Box(
                     modifier = Modifier
                         .size(artSize)
-                        .clip(RoundedCornerShape(if (compact) 6.dp else 8.dp))
+                        .clip(RoundedCornerShape(if (compact) 6.dp else 10.dp))
                         .background(MaterialTheme.colorScheme.background.copy(alpha = 0.58f)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -351,9 +351,9 @@ fun TrackRow(
                         modifier = Modifier
                             .background(
                                 color = MaterialTheme.colorScheme.secondaryContainer,
-                                shape = RoundedCornerShape(4.dp)
+                                shape = RoundedCornerShape(6.dp)
                             )
-                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                            .padding(horizontal = 5.dp, vertical = 1.5.dp)
                             .testTag("rating_badge_${track.id}")
                     ) {
                         Text(
@@ -371,7 +371,7 @@ fun TrackRow(
                                 color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.88f),
                                 shape = RoundedCornerShape(6.dp)
                             )
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                            .padding(horizontal = 5.dp, vertical = 1.5.dp)
                             .testTag("cue_badge_${track.id}")
                     ) {
                         Text(
@@ -389,7 +389,7 @@ fun TrackRow(
                                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
                                 shape = RoundedCornerShape(6.dp)
                             )
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                            .padding(horizontal = 5.dp, vertical = 1.5.dp)
                             .testTag("lrc_badge_${track.id}")
                     ) {
                         Text(
