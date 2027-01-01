@@ -287,14 +287,9 @@ class BeatzWidgetProvider : AppWidgetProvider() {
                 views.setInt(R.id.widget_icon, "setBackgroundResource", 0)
                 views.setImageViewBitmap(R.id.widget_icon, artworkBitmap)
             } else {
-                val padPx = (10f * context.resources.displayMetrics.density).toInt()
-                views.setViewPadding(R.id.widget_icon, padPx, padPx, padPx, padPx)
-                views.setInt(
-                    R.id.widget_icon,
-                    "setBackgroundResource",
-                    R.drawable.bg_widget_artwork_fallback
-                )
-                views.setImageViewResource(R.id.widget_icon, R.drawable.ic_widget_note)
+                views.setViewPadding(R.id.widget_icon, 0, 0, 0, 0)
+                views.setInt(R.id.widget_icon, "setBackgroundResource", 0)
+                views.setImageViewResource(R.id.widget_icon, R.drawable.ic_beatz_foreground)
             }
 
             val progress = if (durationMs > 0L) {

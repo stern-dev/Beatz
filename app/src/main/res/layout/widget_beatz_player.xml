@@ -22,11 +22,9 @@
             android:id="@+id/widget_icon"
             android:layout_width="48dp"
             android:layout_height="48dp"
-            android:background="@drawable/bg_widget_artwork_fallback"
             android:contentDescription="@string/app_name"
-            android:padding="10dp"
             android:scaleType="centerCrop"
-            android:src="@drawable/ic_widget_note" />
+            android:src="@drawable/ic_beatz_foreground" />
 
         <LinearLayout
             android:id="@+id/widget_text_container"

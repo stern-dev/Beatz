@@ -1,5 +1,6 @@
 package com.example.playback
 
+import android.media.audiofx.AudioEffect
 import android.media.audiofx.BassBoost
 import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.Equalizer
@@ -8,6 +9,7 @@ import android.media.audiofx.Virtualizer
 import android.os.Build
 import android.util.Log
 import com.example.data.local.EqPreset
+import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.ln
 
@@ -39,97 +41,9 @@ class BeatzEqualizerManager {
         if (audioSessionId <= 0 || audioSessionId == attachedSessionId) return
         release()
         attachedSessionId = audioSessionId
-        try {
-            equalizer = Equalizer(0, audioSessionId).apply {
-                enabled = lastEnabled
-            }
-            isHardwareAvailable = true
-        } catch (e: Exception) {
-            Log.w("BeatzEQ", "Hardware equalizer unavailable on session $audioSessionId: ${e.message}")
-            isHardwareAvailable = false
-            equalizer = null
-        }
 
-        try {
-            bassBoost = BassBoost(0, audioSessionId).apply {
-                enabled = lastEnabled && lastBassStrength > 0
-            }
-        } catch (e: Exception) {
-            Log.w("BeatzEQ", "BassBoost unavailable on session $audioSessionId: ${e.message}")
-            bassBoost = null
-        }
-
-        try {
-            virtualizer = Virtualizer(0, audioSessionId).apply {
-                enabled = lastEnabled && lastVirtualizerStrength > 0
-            }
-        } catch (e: Exception) {
-            Log.w("BeatzEQ", "Virtualizer unavailable on session $audioSessionId: ${e.message}")
-            virtualizer = null
-        }
-
-        try {
-            loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply {
-                enabled = lastEnabled && lastLoudnessGainMb > 0
-            }
-        } catch (e: Exception) {
-            Log.w("BeatzEQ", "LoudnessEnhancer unavailable on session $audioSessionId: ${e.message}")
-            loudnessEnhancer = null
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            try {
-                val config = DynamicsProcessing.Config.Builder(
-                    DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
-                    2,
-                    false, 0,
-                    true, 2,
-                    false, 0,
-                    true
-                ).build()
-                dynamicsProcessing = DynamicsProcessing(0, audioSessionId, config).apply {
-                    val mbc = DynamicsProcessing.Mbc(true, true, 2)
-                    // Gentle low/mid-bass leveling
-                    mbc.getBand(0).apply {
-                        isEnabled = true
-                        cutoffFrequency = 250f
-                        attackTime = 8f
-                        releaseTime = 140f
-                        ratio = 3.2f
-                        threshold = -20f
-                        kneeWidth = 6f
-                        noiseGateThreshold = -75f
-                        expanderRatio = 1f
-                        preGain = 2.0f
-                        postGain = 1.5f
-                    }
-                    // Vocal & high-end leveling
-                    mbc.getBand(1).apply {
-                        isEnabled = true
-                        cutoffFrequency = 20_000f
-                        attackTime = 5f
-                        releaseTime = 110f
-                        ratio = 3.5f
-                        threshold = -18f
-                        kneeWidth = 6f
-                        noiseGateThreshold = -75f
-                        expanderRatio = 1f
-                        preGain = 2.0f
-                        postGain = 1.5f
-                    }
-                    setMbcAllChannelsTo(mbc)
-                    val limiter = DynamicsProcessing.Limiter(
-                        true, true, 0, 2f, 60f, 10f, -1.5f, 0f
-                    )
-                    setLimiterAllChannelsTo(limiter)
-                    enabled = lastNormalizationEnabled
-                }
-            } catch (e: Exception) {
-                Log.w("BeatzEQ", "DynamicsProcessing unavailable on session $audioSessionId: ${e.message}")
-                dynamicsProcessing = null
-            }
-        }
-
+        // Lazily instantiate hardware effects only when enabled with non-zero strength
+        // so devices/emulators whose AudioFlinger rejects unused effects don't log errors on launch.
         applyBands(
             enabled = lastEnabled,
             gainsDb = lastGainsDb,
@@ -140,9 +54,127 @@ class BeatzEqualizerManager {
         applyNormalization(lastNormalizationEnabled)
     }
 
+    private fun ensureEqualizer(): Equalizer? {
+        equalizer?.let { return it }
+        val sessionId = attachedSessionId
+        if (sessionId <= 0 || !isEffectSupported(AudioEffect.EFFECT_TYPE_EQUALIZER)) {
+            isHardwareAvailable = false
+            return null
+        }
+        return try {
+            Equalizer(0, sessionId).apply {
+                enabled = lastEnabled
+            }.also {
+                equalizer = it
+                isHardwareAvailable = true
+            }
+        } catch (e: Exception) {
+            markEffectFailed(AudioEffect.EFFECT_TYPE_EQUALIZER)
+            Log.w("BeatzEQ", "Hardware equalizer unavailable on session $sessionId: ${e.message}")
+            isHardwareAvailable = false
+            null
+        }
+    }
+
+    private fun ensureBassBoost(): BassBoost? {
+        bassBoost?.let { return it }
+        val sessionId = attachedSessionId
+        if (sessionId <= 0 || !isEffectSupported(AudioEffect.EFFECT_TYPE_BASS_BOOST)) return null
+        return try {
+            BassBoost(0, sessionId).also { bassBoost = it }
+        } catch (e: Exception) {
+            markEffectFailed(AudioEffect.EFFECT_TYPE_BASS_BOOST)
+            Log.w("BeatzEQ", "BassBoost unavailable on session $sessionId: ${e.message}")
+            null
+        }
+    }
+
+    private fun ensureVirtualizer(): Virtualizer? {
+        virtualizer?.let { return it }
+        val sessionId = attachedSessionId
+        if (sessionId <= 0 || !isEffectSupported(AudioEffect.EFFECT_TYPE_VIRTUALIZER)) return null
+        return try {
+            Virtualizer(0, sessionId).also { virtualizer = it }
+        } catch (e: Exception) {
+            markEffectFailed(AudioEffect.EFFECT_TYPE_VIRTUALIZER)
+            Log.w("BeatzEQ", "Virtualizer unavailable on session $sessionId: ${e.message}")
+            null
+        }
+    }
+
+    private fun ensureLoudnessEnhancer(): LoudnessEnhancer? {
+        loudnessEnhancer?.let { return it }
+        val sessionId = attachedSessionId
+        if (sessionId <= 0 || !isEffectSupported(AudioEffect.EFFECT_TYPE_LOUDNESS_ENHANCER)) return null
+        return try {
+            LoudnessEnhancer(sessionId).also { loudnessEnhancer = it }
+        } catch (e: Exception) {
+            markEffectFailed(AudioEffect.EFFECT_TYPE_LOUDNESS_ENHANCER)
+            Log.w("BeatzEQ", "LoudnessEnhancer unavailable on session $sessionId: ${e.message}")
+            null
+        }
+    }
+
+    private fun ensureDynamicsProcessing(): DynamicsProcessing? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+        dynamicsProcessing?.let { return it }
+        val sessionId = attachedSessionId
+        if (sessionId <= 0 || !isEffectSupported(AudioEffect.EFFECT_TYPE_DYNAMICS_PROCESSING)) return null
+        return try {
+            val config = DynamicsProcessing.Config.Builder(
+                DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                2,
+                false, 0,
+                true, 2,
+                false, 0,
+                true
+            ).build()
+            DynamicsProcessing(0, sessionId, config).apply {
+                val mbc = DynamicsProcessing.Mbc(true, true, 2)
+                // Gentle low/mid-bass leveling
+                mbc.getBand(0).apply {
+                    isEnabled = true
+                    cutoffFrequency = 250f
+                    attackTime = 8f
+                    releaseTime = 140f
+                    ratio = 3.2f
+                    threshold = -20f
+                    kneeWidth = 6f
+                    noiseGateThreshold = -75f
+                    expanderRatio = 1f
+                    preGain = 2.0f
+                    postGain = 1.5f
+                }
+                // Vocal & high-end leveling
+                mbc.getBand(1).apply {
+                    isEnabled = true
+                    cutoffFrequency = 20_000f
+                    attackTime = 5f
+                    releaseTime = 110f
+                    ratio = 3.5f
+                    threshold = -18f
+                    kneeWidth = 6f
+                    noiseGateThreshold = -75f
+                    expanderRatio = 1f
+                    preGain = 2.0f
+                    postGain = 1.5f
+                }
+                setMbcAllChannelsTo(mbc)
+                val limiter = DynamicsProcessing.Limiter(
+                    true, true, 0, 2f, 60f, 10f, -1.5f, 0f
+                )
+                setLimiterAllChannelsTo(limiter)
+            }.also { dynamicsProcessing = it }
+        } catch (e: Exception) {
+            markEffectFailed(AudioEffect.EFFECT_TYPE_DYNAMICS_PROCESSING)
+            Log.w("BeatzEQ", "DynamicsProcessing unavailable on session $sessionId: ${e.message}")
+            null
+        }
+    }
+
     fun applyNormalization(enabled: Boolean) {
         lastNormalizationEnabled = enabled
-        val dp = dynamicsProcessing
+        val dp = if (enabled) ensureDynamicsProcessing() else dynamicsProcessing
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && dp != null) {
             try {
                 dp.enabled = enabled
@@ -151,11 +183,11 @@ class BeatzEqualizerManager {
             }
         }
         // Refresh LoudnessEnhancer fallback gain when DynamicsProcessing is absent
-        val loud = loudnessEnhancer
+        val baseGain = if (lastEnabled) lastLoudnessGainMb else 0
+        val target = if (enabled && dp == null) (baseGain + 250).coerceAtMost(1000) else baseGain
+        val loud = if (target > 0) ensureLoudnessEnhancer() else loudnessEnhancer
         if (loud != null && dp == null) {
             try {
-                val baseGain = if (lastEnabled) lastLoudnessGainMb else 0
-                val target = if (enabled) (baseGain + 250).coerceAtMost(1000) else baseGain
                 loud.setTargetGain(target)
                 loud.enabled = target > 0
             } catch (e: Exception) {
@@ -177,7 +209,7 @@ class BeatzEqualizerManager {
         lastVirtualizerStrength = virtualizerStrength.coerceIn(0, 1000)
         lastLoudnessGainMb = loudnessGainMb.coerceIn(0, 1000)
 
-        val eq = equalizer
+        val eq = if (enabled) ensureEqualizer() else equalizer
         if (eq != null) {
             try {
                 eq.enabled = enabled
@@ -211,11 +243,12 @@ class BeatzEqualizerManager {
             }
         }
 
-        val bb = bassBoost
+        val wantBass = enabled && lastBassStrength > 0
+        val bb = if (wantBass) ensureBassBoost() else bassBoost
         if (bb != null) {
             try {
-                bb.enabled = enabled && lastBassStrength > 0
-                if (bb.strengthSupported) {
+                bb.enabled = wantBass
+                if (wantBass && bb.strengthSupported) {
                     bb.setStrength(lastBassStrength.toShort())
                 }
             } catch (e: Exception) {
@@ -223,11 +256,12 @@ class BeatzEqualizerManager {
             }
         }
 
-        val virt = virtualizer
+        val wantVirt = enabled && lastVirtualizerStrength > 0
+        val virt = if (wantVirt) ensureVirtualizer() else virtualizer
         if (virt != null) {
             try {
-                virt.enabled = enabled && lastVirtualizerStrength > 0
-                if (virt.strengthSupported) {
+                virt.enabled = wantVirt
+                if (wantVirt && virt.strengthSupported) {
                     virt.setStrength(lastVirtualizerStrength.toShort())
                 }
             } catch (e: Exception) {
@@ -235,12 +269,12 @@ class BeatzEqualizerManager {
             }
         }
 
-        val loud = loudnessEnhancer
+        val dpActive = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && dynamicsProcessing != null
+        val eqGain = if (enabled) lastLoudnessGainMb else 0
+        val target = if (!dpActive && lastNormalizationEnabled) (eqGain + 250).coerceAtMost(1000) else eqGain
+        val loud = if (target > 0) ensureLoudnessEnhancer() else loudnessEnhancer
         if (loud != null) {
             try {
-                val dpActive = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && dynamicsProcessing != null
-                val eqGain = if (enabled) lastLoudnessGainMb else 0
-                val target = if (!dpActive && lastNormalizationEnabled) (eqGain + 250).coerceAtMost(1000) else eqGain
                 loud.setTargetGain(target)
                 loud.enabled = target > 0
             } catch (e: Exception) {
@@ -264,5 +298,26 @@ class BeatzEqualizerManager {
         dynamicsProcessing = null
         attachedSessionId = 0
         isHardwareAvailable = false
+    }
+
+    companion object {
+        private val failedEffectTypes: MutableSet<UUID> =
+            java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+        private val supportedEffectTypes: Set<UUID>? by lazy {
+            runCatching {
+                AudioEffect.queryEffects()?.mapNotNull { it.type }?.toSet()
+            }.getOrNull()
+        }
+
+        private fun isEffectSupported(type: UUID): Boolean {
+            if (type in failedEffectTypes) return false
+            val supported = supportedEffectTypes ?: return true
+            return type in supported
+        }
+
+        private fun markEffectFailed(type: UUID) {
+            failedEffectTypes.add(type)
+        }
     }
 }

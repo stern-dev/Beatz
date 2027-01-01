@@ -15,6 +15,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -139,7 +140,10 @@ import com.example.data.power.ReplayGainScanner
 import com.example.playback.LiveAudioSpectrum
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import com.example.R
 import com.example.ui.theme.LocalGlassStyle
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -1304,7 +1308,7 @@ fun NowPlayingEmptyState(
         ) {
             Box(
                 modifier = Modifier
-                    .size(112.dp)
+                    .size(116.dp)
                     .glassPanel(
                         shape = CircleShape,
                         strong = true,
@@ -1313,11 +1317,17 @@ fun NowPlayingEmptyState(
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Default.MusicNote,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(48.dp)
+                Image(
+                    painter = painterResource(R.drawable.ic_beatz_foreground),
+                    contentDescription = "Beatz logo",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(106.dp)
+                        .clip(CircleShape)
+                        .graphicsLayer {
+                            scaleX = 1.08f
+                            scaleY = 1.08f
+                        }
                 )
             }
             Spacer(modifier = Modifier.height(4.dp))
